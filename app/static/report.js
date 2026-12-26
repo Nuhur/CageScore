@@ -35,7 +35,7 @@ async function matchPicture(d) {
   g.fillStyle = "#0b0f12"; g.fillRect(0, 0, X, Y); box(pad - 20, 36, X - 2 * pad + 40, 270, 26, "#13191d");
   text(`${d.match.name}, ${niceDate(d.match.played).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))}`, X / 2, 92, 30, 500, "#93a3a6", "center", 860);
   text(`${d.score.bibs} : ${d.score.others}`, X / 2, 240, 136, 800, "#f2f6f5", "center");
-  text("Bibs", 220, 214, 42, 700, "#ff7a1a", "center"); text("Non-bibs", X - 220, 214, 42, 700, "#e6ecf4", "center");
+  text("Bibs", 220, 214, 42, 700, "#4be04f", "center"); text("Non-bibs", X - 220, 214, 42, 700, "#e6ecf4", "center");
   const w = (X - 2 * pad - 32) / 2;
   sides.forEach((ps, s) => ps.forEach((p, i) => {
     const x = pad + s * (w + 32), y = top + i * rowH;

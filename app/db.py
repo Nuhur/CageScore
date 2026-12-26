@@ -28,6 +28,8 @@ create table if not exists events(
   x real, y real, conf real default 1, status text default 'suggested');
 create table if not exists regulars(
   id integer primary key, name text collate nocase unique, position text, photo integer default 0, manual integer);
+create table if not exists lineup(slot text primary key, player integer unique references regulars on delete cascade);
+create table if not exists shapes(side text primary key, shape text);
 """
 _lock = threading.RLock()
 _con = None

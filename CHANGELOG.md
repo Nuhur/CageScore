@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- New Teams page. Drag players onto bibs or non-bibs and they line up 3-2-1 with a keeper
+- Formations: 3-2-1, 2-3-1, 2-2-2, 3-1-2 and 1-3-2. Pick one, or drag a player forward or back and it changes to match
+- Drop someone on another player to swap them, or press Auto arrange to tidy up
+- Picked teams can be put straight into a match
+- Bibs are green now
+- Better at telling green bibs apart from the grass, mostly at night
+
 ## 1.3.0
 
 - Cards are bronze up to 69, silver from 70 and gold from 80

@@ -6,7 +6,7 @@ if (desktop) document.body.classList.add("desktop");
 const ICON = {
   plus: "M12 5v14M5 12h14", home: "M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10", people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M18 14.5a7 7 0 0 1 4 6.5",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19",
-  moon: "M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 12h16", back: "M15 5l-7 7 7 7",
+  moon: "M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10", shirt: "M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 12h16", back: "M15 5l-7 7 7 7",
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
@@ -39,7 +39,7 @@ function nav(m, on, title) {
 }
 async function rail(current) {
   const at = location.hash.slice(2).split("/")[0], link = (h, i, t, on) => `<a href="${h}" class="${on ? "on" : ""}">${icon(i)}<span>${t}</span></a>`;
-  const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p");
+  const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p") + link("#/teams", "shirt", "Teams", at === "teams");
   if (!$("#rail").children.length) $("#rail").innerHTML = top;
   const { matches } = await api("matches").catch(() => ({ matches: [] }));
   $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}</a>`).join("") : "");
@@ -152,6 +152,86 @@ async function player(n) {
     $("#h2h").innerHTML = `<p class="soft small" style="margin-top:.5rem">${met.length ? `Played against each other ${met.length === 1 ? "once" : met.length + " times"}. ${esc(p.name)} won ${w}, ${esc(q.name)} won ${l}${met.length - w - l ? `, ${met.length - w - l} drawn` : ""}.` : "Never been on opposite sides yet."}</p><div class="cmp small h2h">${bars.map(([t, a, b, from = 0]) => { const m = Math.max(a, b) - from || 1; return `<div><div class="t"><span>${a.toFixed(t[0] === "A" && from ? 2 : 1)}</span><span class="soft">${t}</span><span>${b.toFixed(t[0] === "A" && from ? 2 : 1)}</span></div><div class="b"><span><i style="width:${100 * Math.max(0, a - from) / m}%"></i></span><span><i style="width:${100 * Math.max(0, b - from) / m}%"></i></span></div></div>`; }).join("")}</div>`;
   };
   rival.onchange = versus; versus();
+}
+
+// ---------- teams ----------
+// Slot 0 is in goal, then the rest go from the back to the front of the formation.
+// Each spot is how far from their own goal line, and how far across, as shares of the pitch.
+const SHAPES = ["3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2"], LINES = ["DEF", "MID", "ATT"], DEEP = { GK: .055, DEF: .17, MID: .3, ATT: .42 };
+const spotsOf = shape => [[DEEP.GK, .5, "GK"], ...shape.split("-").flatMap((n, l) => ({ 1: [.5], 2: [.3, .7], 3: [.19, .5, .81] })[n].map(y => [DEEP[LINES[l]], y, LINES[l]]))];
+const PREFER = { DEF: ["DEF", "GK", "MID", "ATT"], MID: ["MID", "ATT", "DEF", "GK"], ATT: ["ATT", "MID", "DEF", "GK"] };
+const freeSlot = (line, side, shape, pos) => { const S = spotsOf(shape); for (const want of PREFER[pos] || ["MID", "DEF", "ATT", "GK"]) for (let i = 0; i < 7; i++) if (S[i][2] === want && !line[side + i]) return side + i; return null; };
+// Lines a side up in a formation: everyone in the role they're asked for first, then the gaps
+function arrange(line, side, shape, role) {
+  const ps = [0, 1, 2, 3, 4, 5, 6].map(i => line[side + i]).filter(Boolean), out = { ...line }, S = spotsOf(shape); for (let i = 0; i < 7; i++) delete out[side + i];
+  const left = ps.filter(id => { const i = S.findIndex(([, , p], i) => p === role(id) && !out[side + i]); if (i < 0) return true; out[side + i] = id; return false; });
+  for (const id of left) out[freeSlot(out, side, shape, role(id))] = id;
+  return out;
+}
+async function teams() {
+  nav(null, null, "Teams");
+  let [list, { slots: line, shapes }] = await Promise.all([squad(), api("lineup")]), sel = null;
+  list = list.filter(p => p.id); const who = id => list.find(p => p.id === id);
+  if (!list.length) { page.innerHTML = `<div class="empty"><h1>Add your players first</h1><p>Once they're on the Players page you can drag them into teams here.</p><a class="btn main" href="#/players">Go to players</a></div>`; return; }
+  const mini = (p, bib) => `<span class="mini ${metal(p.card.overall)}"><i>${p.card.overall}</i>${bib ? kit(true) : ""}<span class="who">${PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name)}</span><span class="nm">${esc(p.name)}</span></span>`;
+  const save = tryTo(async (next, shape = {}) => { const old = [line, shapes]; line = next; shapes = { ...shapes, ...shape }; sel = null; draw(); try { await api("lineup", "PUT", { slots: line, shapes }); } catch (e) { [line, shapes] = old; draw(); throw e; } });
+  const role = k => spotsOf(shapes[k[0]])[+k[1]][2], posOf = id => who(id)?.position;
+  // someone already in a team, dragged to another part of their own half: what formation would that make?
+  function shift(id, side, deep) {
+    const from = slotOf(id); if (from?.[0] !== side) return null;
+    const was = role(from), to = deep < .11 ? "GK" : deep < .235 ? "DEF" : deep < .36 ? "MID" : "ATT"; if (was === to) return null;
+    if (was === "GK" || to === "GK") return { keeper: true };
+    const n = shapes[side].split("-").map(Number); n[LINES.indexOf(was)]--; n[LINES.indexOf(to)]++; const shape = n.join("-");
+    return { shape, to, ok: SHAPES.includes(shape) };
+  }
+  const slotOf = id => Object.keys(line).find(k => line[k] === id);
+  // to: a slot, "b" or "n" for anywhere on that side, or "out"
+  function move(id, to, deep) {
+    const from = slotOf(id), next = { ...line }, s = to.length === 1 && deep != null && shift(id, to, deep);
+    if (s?.keeper) to += deep < .11 ? 0 : [1, 2, 3, 4, 5, 6].find(i => role(to + i) === (deep < .235 ? "DEF" : deep < .36 ? "MID" : "ATT"));      // the keeper swaps with someone
+    else if (s?.ok) return save(arrange(line, to, s.shape, x => x === id ? s.to : role(slotOf(x))), { [to]: s.shape });
+    else if (s) return toast(`${s.shape} isn't one of the formations.`);
+    if (to === "out") { if (!from) return; delete next[from]; return save(next); }
+    if (to.length === 1) { if (from?.[0] === to) return; to = freeSlot(line, to, shapes[to], posOf(id)); if (!to) return toast("That team's full. Drop them on someone to swap."); }
+    if (to === from) return;
+    const there = line[to]; if (from) delete next[from];
+    if (there && from) next[from] = there;                 // swap places, or bump them back to the list
+    next[to] = id; return save(next);
+  }
+  function draw() {
+    const L = 44.4, W = L / 1.86, n = side => Object.keys(line).filter(k => k[0] === side).length, out = list.filter(p => !slotOf(p.id));
+    const spots = ["b", "n"].map(side => spotsOf(shapes[side]).map(([x, y, t], i) => { const k = side + i, p = who(line[k]); return `<button class="spot ${p ? "" : "empty"} ${sel && p?.id === sel ? "sel" : ""}" data-slot="${k}" ${p ? `data-id="${p.id}"` : ""} style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} ${t}, ${p ? esc(p.name) : "empty"}">${p ? mini(p, side === "b") : t}</button>`; }).join("")).join("");
+    const pickShape = side => `<select data-shape="${side}" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} formation">${SHAPES.map(x => `<option ${x === shapes[side] ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+    page.innerHTML = `<div class="teamhead"><h2>${kit(true)}Bibs <span class="soft">${n("b")}</span>${pickShape("b")}</h2><div class="row"><button id="tidy" ${n("b") + n("n") ? "" : "disabled"}>Auto arrange</button><button class="plain" id="wipe" ${n("b") + n("n") ? "" : "disabled"}>Clear</button></div><h2>${pickShape("n")}Non-bibs <span class="soft">${n("n")}</span>${kit(false)}</h2></div>
+      <div class="pickers"><div class="field"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg><div class="half" data-side="b"></div><div class="half" data-side="n"></div>${spots}<div class="says" role="status"></div></div>
+      <section class="panel pool" data-side="out"><p class="soft small">Drag someone onto a team and they go to their position. Drop them on another player to swap. Drag someone forward or back to change the formation. Drag them back here to take them out.</p>${POS.map(([k, t]) => { const ps = out.filter(p => (p.position || null) === k); return ps.length ? `<h3>${t}</h3><div class="names">${ps.map(p => `<button data-id="${p.id}" class="${p.id === sel ? "sel" : ""}"><b>${p.card.overall}</b>${esc(p.name)}</button>`).join("")}</div>` : ""; }).join("")}</section></div>`;
+    $("#tidy").onclick = () => save(arrange(arrange(line, "b", shapes.b, posOf), "n", shapes.n, posOf));
+    $$("[data-shape]").forEach(x => x.onchange = () => save(arrange(line, x.dataset.shape, x.value, posOf), { [x.dataset.shape]: x.value }));
+    $("#wipe").onclick = tryTo(async () => { if (await ask("Clear both teams?", "Everyone goes back to the list.", "Clear", true)) save({}); });
+  }
+  const target = (x, y) => { const e = document.elementFromPoint(x, y)?.closest("[data-slot],[data-side]"); return e && page.contains(e) ? e : null; };
+  const deepAt = x => { const r = $(".field", page).getBoundingClientRect(), f = (x - r.left) / r.width; return f < .5 ? f : 1 - f; };
+  const over = e => { $$(".over", page).forEach(o => o !== e && o.classList.remove("over")); e?.classList.add("over"); };
+  let drag = null;
+  const stop = () => { if ($(".says", page)) $(".says", page).textContent = ""; drag?.ghost?.remove(); drag?.el.classList.remove("held"); over(null); drag = null; };
+  const down = e => { const el = e.target.closest("[data-id]"); if (!el || e.button || !page.contains(el)) return; drag = { id: +el.dataset.id, el, x: e.clientX, y: e.clientY }; };
+  const go = e => {
+    if (!drag) return;
+    if (!drag.ghost) { if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; const g = drag.ghost = document.createElement("div"); g.className = "ghost"; g.innerHTML = mini(who(drag.id), slotOf(drag.id)?.[0] === "b"); document.body.append(g); drag.el.classList.add("held"); }
+    e.preventDefault(); drag.ghost.style.left = e.clientX + "px"; drag.ghost.style.top = e.clientY + "px"; const t = target(e.clientX, e.clientY), s = t?.dataset.side?.length === 1 && shift(drag.id, t.dataset.side, deepAt(e.clientX)); over(t);
+    $(".says", page).textContent = s?.ok ? `Makes it ${s.shape}` : "";
+  };
+  let moved = false;
+  const up = e => { if (!drag) return; const { id, ghost } = drag, t = ghost && target(e.clientX, e.clientY); moved = !!ghost; stop(); if (t) move(id, t.dataset.slot || t.dataset.side, deepAt(e.clientX)); setTimeout(() => moved = false); };
+  // clicking works too: pick someone, then click where they go
+  const click = e => {
+    if (moved) return; const p = e.target.closest("[data-id]"), t = e.target.closest("[data-slot],[data-side]");
+    if (sel && t && +(p?.dataset.id || 0) !== sel && !(p && t.dataset.side === "out")) return move(sel, t.dataset.slot || t.dataset.side, t.dataset.slot ? null : deepAt(e.clientX));
+    if (p) { sel = +p.dataset.id === sel ? null : +p.dataset.id; draw(); }
+  };
+  const on = [[page, "pointerdown", down], [window, "pointermove", go], [window, "pointerup", up], [window, "pointercancel", stop], [page, "click", click]];
+  on.forEach(([o, t, f]) => o.addEventListener(t, f)); leave = () => { stop(); on.forEach(([o, t, f]) => o.removeEventListener(t, f)); };
+  draw();
 }
 
 // ---------- add a match ----------
@@ -294,7 +374,7 @@ const labelAt = (ls, f) => { let r = null; for (const [a, p] of ls || []) if (a 
 async function review(id) {
   let s = await api("matches/" + id), m = s.match;
   if (m.status !== "ready") { location.hash = `#/m/${id}/setup`; return; }
-  nav(m, "review"); const regulars = await squad().catch(() => []);
+  nav(m, "review"); const regulars = await squad().catch(() => []), picked = Object.keys((await api("lineup").catch(() => ({}))).slots || {}).length;
   let tab = s.players.length && s.named && !s.questions.some(q => q.needed) ? "moments" : "people", kind = "shot", open = null, all = false, skipped = new Set(), focus = [], pick = null;
   const parts = {}, person = pid => s.players.find(p => p.id === pid);
   const part = k => { if (!(k in parts)) { parts[k] = []; api(`matches/${id}/tracks/${k}`).then(d => parts[k] = d).catch(() => {}); } return parts[k]; };
@@ -314,11 +394,11 @@ async function review(id) {
     for (const [t, x1, y1, x2, y2, X, Y] of S[1]) {
       const bib = s.bibs[t], p = person(labelAt(s.labels[t], f)), hot = focus.includes(t), none = labelAt(s.labels[t], f) == null && (s.labels[t] || []).length;
       if (none && !hot) continue;
-      x.strokeStyle = hot ? "#fff" : bib ? "#ff7a1a" : "#e6ecf4"; x.lineWidth = (hot ? 4 : 2) * u; x.beginPath(); x.ellipse((x1 + x2) / 2, y2, (x2 - x1) * .7, (x2 - x1) * .25, 0, 0, 7); x.stroke();
+      x.strokeStyle = hot ? "#fff" : bib ? "#4be04f" : "#e6ecf4"; x.lineWidth = (hot ? 4 : 2) * u; x.beginPath(); x.ellipse((x1 + x2) / 2, y2, (x2 - x1) * .7, (x2 - x1) * .25, 0, 0, 7); x.stroke();
       if (hot) x.strokeRect(x1 - 4 * u, y1 - 4 * u, x2 - x1 + 8 * u, y2 - y1 + 8 * u);
-      const T = p ? p.name : hot ? "Who?" : "?"; x.font = `600 ${13 * u}px Archivo,sans-serif`; const w = x.measureText(T).width + 8 * u; x.fillStyle = bib ? "#ff7a1a" : "#e6ecf4"; x.fillRect((x1 + x2) / 2 - w / 2, y1 - 22 * u, w, 17 * u); x.fillStyle = bib ? "#1d0e02" : "#10151c"; x.textAlign = "center"; x.fillText(T, (x1 + x2) / 2, y1 - 9 * u);
-      const [a, b] = M(X, Y); g.beginPath(); g.arc(a, b, k, 0, 7); g.fillStyle = bib ? "#ff7a1a" : "#e6ecf4"; g.fill(); if (hot) { g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); }
-      g.fillStyle = bib ? "#1d0e02" : "#10151c"; g.font = `600 30px Archivo,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(p ? p.number : "?", a, b + 1); if (p) { g.font = `26px Archivo,sans-serif`; g.fillStyle = "#fff"; g.fillText(p.name, a, b + k + 18); }
+      const T = p ? p.name : hot ? "Who?" : "?"; x.font = `600 ${13 * u}px Archivo,sans-serif`; const w = x.measureText(T).width + 8 * u; x.fillStyle = bib ? "#4be04f" : "#e6ecf4"; x.fillRect((x1 + x2) / 2 - w / 2, y1 - 22 * u, w, 17 * u); x.fillStyle = bib ? "#06210a" : "#10151c"; x.textAlign = "center"; x.fillText(T, (x1 + x2) / 2, y1 - 9 * u);
+      const [a, b] = M(X, Y); g.beginPath(); g.arc(a, b, k, 0, 7); g.fillStyle = bib ? "#4be04f" : "#e6ecf4"; g.fill(); if (hot) { g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); }
+      g.fillStyle = bib ? "#06210a" : "#10151c"; g.font = `600 30px Archivo,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(p ? p.number : "?", a, b + 1); if (p) { g.font = `26px Archivo,sans-serif`; g.fillStyle = "#fff"; g.fillText(p.name, a, b + k + 18); }
     }
     if (S[2]) { g.beginPath(); g.arc(...M(...S[2]), 12, 0, 7); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#e6ecf4"; g.lineWidth = 2; g.stroke(); }
   });
@@ -344,7 +424,7 @@ async function review(id) {
   function people() {
     const spare = s.questions.filter(q => !q.needed).length, qs = s.questions.filter(q => (all || q.needed) && !skipped.has(q.frame + "/" + q.track)), q = qs[0], show = i => i.map(person).filter(Boolean);
     let ask = "";
-    if (!s.players.length) ask = `<div class="askbox"><h3>Who's playing?</h3><p class="small">Add everyone below. Then find a moment where you can see all of them, and click each player in the video to name them.</p></div>`;
+    if (!s.players.length) ask = `<div class="askbox"><h3>Who's playing?</h3><p class="small">Add everyone below. Then find a moment where you can see all of them, and click each player in the video to name them.</p>${picked ? `<button class="main" id="lineup">Use the teams you picked</button>` : ""}</div>`;
     else if (!s.named) ask = `<div class="askbox"><h3>Now name them in the video</h3><p class="small">Go to a moment near the start where you can see everyone. Click each player and pick their name.</p></div>`;
     else if (q) {
       const rest = q.kind === "who" ? s.players.filter(p => !!p.bib === s.bibs[q.track] && !q.options.includes(p.id)) : [];
@@ -357,6 +437,7 @@ async function review(id) {
     const list = bib => `<h3 style="margin-top:1rem">${bib ? "Bibs" : "Non-bibs"}</h3><ul class="people">${s.players.filter(p => !!p.bib === bib).map(p => `<li>${chip(p)}<span class="grow">${esc(p.name)}</span><button class="plain small" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join("")}</ul><form data-add="${+bib}" class="row"><input class="grow" style="width:auto" list="regulars" placeholder="Name" aria-label="Add a player to ${bib ? "bibs" : "non-bibs"}" maxlength="40"><button>Add</button></form>${s.named ? inGoal(bib) : ""}`;
     const here = new Set(s.players.map(p => p.name.toLowerCase()));
     $("#body").innerHTML = ask + list(true) + list(false) + `<datalist id="regulars">${regulars.filter(p => !here.has(p.name.toLowerCase())).map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
+    if ($("#lineup")) $("#lineup").onclick = go(() => api(`matches/${id}/lineup`, "POST"));
     const watch = () => { focus = q.kind === "who" ? [q.track] : [q.track, q.track2]; P.clip(q.frame - (q.kind === "who" ? 10 : 45), q.frame + 12); };
     if (q && s.named) { const key = q.frame + "/" + q.track; if (asked !== key) { asked = key; watch(); } $("#again").onclick = watch; $("#skip").onclick = () => { skipped.add(key); draw(); }; } else if (!pick) focus = [];
     if ($("#more")) { $("#more").onclick = () => { all = true; draw(); }; $("#tomoments").onclick = () => { tab = "moments"; draw(); }; }
@@ -428,6 +509,7 @@ async function route() {
   try {
     if (p[0] === "new") add();
     else if (p[0] === "players") await players();
+    else if (p[0] === "teams") await teams();
     else if (p[0] === "p") await player(decodeURIComponent(p[1]));
     else if (p[0] === "m") await ({ setup, review, page: matchPage }[p[2]] || matchPage)(+p[1]);
     else await home();

@@ -26,6 +26,9 @@ def read_list(text):
     return out
 
 
+# slot 0 is in goal, then the rest go from the back to the front of the formation
+SLOTS = [f"{side}{i}" for side in "bn" for i in range(7)]         # b for bibs, n for non-bibs
+SHAPES = ("3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2")
 START = 60
 
 

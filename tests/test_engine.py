@@ -207,3 +207,33 @@ def test_a_rating_can_be_set_by_hand(tmp_path, monkeypatch):
     assert p["card"]["overall"] == 60 and of(c.patch(f"/api/squad/{p['id']}", json={"manual": 84})) == 84
     assert c.patch(f"/api/squad/{p['id']}", json={"manual": 120}).status_code == 400 and of(c.get("/api/squad")) == 84
     assert of(c.patch(f"/api/squad/{p['id']}", json={"manual": None})) == 60
+
+
+def test_green_bibs_on_green_grass():
+    from app import teams
+    grass, green, navy = (60, 100, 55), (70, 225, 90), (90, 50, 30)
+    im = np.full((120, 200, 3), grass, np.uint8)
+    for x, shirt in ((40, green), (130, navy)):
+        im[20:60, x:x + 20] = shirt
+    lab = teams.patch_lab(im, 50, 40)
+    assert teams.is_bib(teams.bib_score(im, (34, 8, 66, 100), lab)) and not teams.is_bib(teams.bib_score(im, (124, 8, 156, 100), lab))
+    dull = teams.patch_lab(np.full((9, 9, 3), (62, 112, 58), np.uint8), 4, 4)          # a bib close to the colour of the grass
+    assert not teams.is_bib(teams.bib_score(im, (124, 8, 156, 100), dull))
+
+
+def test_picked_teams_go_into_a_match(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import config, db, main
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(db, "_con", None)
+    c = TestClient(main.app)
+    a, b = [p["id"] for p in c.post("/api/squad", json={"text": "Alan\nBob"}).json()["players"]]
+    assert c.put("/api/lineup", json={"slots": {"b0": a, "n6": a}}).status_code == 400 and c.put("/api/lineup", json={"slots": {"x1": a}}).status_code == 400
+    assert c.put("/api/lineup", json={"slots": {}, "shapes": {"b": "0-0-6"}}).status_code == 400
+    want = {"slots": {"b0": a, "n6": b}, "shapes": {"b": "3-2-1", "n": "2-3-1"}}
+    assert c.put("/api/lineup", json={"slots": want["slots"], "shapes": {"n": "2-3-1"}}).json() == c.get("/api/lineup").json() == want
+    m = db.insert("matches", name="m", length=44.4, width=27, goal_width=3.7, view="end")
+    assert [(p["name"], p["bib"]) for p in c.post(f"/api/matches/{m}/lineup").json()["players"]] == [("Alan", 1), ("Bob", 0)]
+    assert c.post(f"/api/matches/{m}/lineup").status_code == 400
+    c.delete(f"/api/squad/{a}")
+    assert c.get("/api/lineup").json()["slots"] == {"n6": b}

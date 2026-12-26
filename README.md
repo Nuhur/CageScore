@@ -25,6 +25,8 @@ It checks for new versions when it opens and installs them when you say so. Matc
 
 Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Up to 69 is bronze, 70 is silver and 80 is gold. A rating can also be set by hand under Edit on the player's page. Names and photos stay on the PC.
 
+On the Teams page, drag players onto bibs or non-bibs. They line up 3-2-1 with a keeper, each in their own position where there's room. Each side can also play 2-3-1, 2-2-2, 3-1-2 or 1-3-2, by picking it or by dragging someone forward or back. When a match has no players yet, those teams can be added in one click.
+
 ## Filming tips
 
 - Best spot with one phone: a corner where two fences meet, about 3 m up, 2 m back from the lines. It's the only place that fits a whole 44 x 27 m pitch in one shot.
@@ -42,7 +44,7 @@ Paste everyone in on the Players page, one name a line, with Attackers, Midfield
 | Find the ball | `app/detect.py` | Small network trained on real matches, looking at three frames at once |
 | Follow the ball | `app/tracker.py` | Best path through every likely spot, by dynamic programming |
 | Pixels to metres | `app/pitch.py` | Homography from clicked landmarks |
-| Bibs or not | `app/teams.py` | Colour distance to the clicked bib |
+| Bibs or not | `app/teams.py` | Colour distance to the clicked bib, compared with the grass around each player |
 | Follow players | `app/tracker.py` | Kalman filter and Hungarian matching, with noise that grows with distance |
 | Who was in goal | `app/keepers.py` | Whoever stays nearest the goal for a minute or more |
 | Keep names right | `app/identity.py` | Links tracks by reach, clothes and who is missing, or asks |

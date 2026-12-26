@@ -525,6 +525,42 @@ def get_photo(rid: int):
     return FileResponse(photo_file(rid), media_type="image/jpeg")
 
 
+# ---------- teams ----------
+@app.get("/api/lineup")
+def get_lineup():
+    return {"slots": {r["slot"]: r["player"] for r in db.rows("select slot, player from lineup")},
+            "shapes": {"b": squad.SHAPES[0], "n": squad.SHAPES[0], **{r["side"]: r["shape"] for r in db.rows("select * from shapes")}}}
+
+
+@app.put("/api/lineup")
+def set_lineup(b: dict = Body(...)):
+    slots, shapes = b.get("slots") or {}, b.get("shapes") or {}
+    here = {r["id"] for r in db.rows("select id from regulars")}
+    if any(k not in squad.SLOTS or v not in here for k, v in slots.items()) or len(set(slots.values())) != len(slots):
+        raise HTTPException(400, "Someone's in two places. Try that again.")
+    if any(k not in ("b", "n") or v not in squad.SHAPES for k, v in shapes.items()):
+        raise HTTPException(400, "Pick one of the formations.")
+    db.run("delete from lineup")
+    for k, v in slots.items():
+        db.insert("lineup", slot=k, player=v)
+    for k, v in shapes.items():
+        db.run("insert or replace into shapes(side, shape) values(?,?)", k, v)
+    return get_lineup()
+
+
+@app.post("/api/matches/{mid}/lineup")
+def use_lineup(mid: int):
+    match(mid)
+    picked = db.rows("select slot, name from lineup join regulars on regulars.id=player order by slot")
+    if not picked:
+        raise HTTPException(400, "Pick the teams on the Teams page first.")
+    if db.one("select id from players where match_id=? limit 1", mid):
+        raise HTTPException(400, "This match already has players.")
+    for i, r in enumerate(picked):
+        db.insert("players", match_id=mid, name=r["name"], bib=int(r["slot"][0] == "b"), number=i + 1)
+    return state(mid)
+
+
 # ---------- match page ----------
 def report(mid):
     s = state(mid)
