@@ -78,7 +78,6 @@ For the desktop window: `cd desktop`, `npm install`, `npm start`.
 ### Releasing a new version
 
 1. Change `version` in `desktop/package.json`, and add what changed to `CHANGELOG.md`.
-2. Commit, then `git tag v1.1.0` and `git push --follow-tags`.
-3. GitHub builds the installer and publishes it. Installed copies pick it up by themselves.
+2. Commit and push to `main`. GitHub sees the new number, builds the installer and publishes it with those notes. Installed copies then update themselves.
 
 Licensed under AGPL-3.0, because it uses YOLO11 from Ultralytics, which is under the same licence. The Archivo font is under the SIL Open Font License.
