@@ -34,3 +34,31 @@ def test_version_matches_the_installer(client):
     from pathlib import Path
     v = json.loads((Path(__file__).parent.parent / "desktop/package.json").read_text())["version"]
     assert client.get("/api/version").json() == {"name": "CageScore", "version": v}
+
+
+def add_squad(client, n=14):
+    r = client.post("/api/squad", json={"text": "\n".join(f"Player {chr(65 + i)}" for i in range(n))}).json()
+    return [p["id"] for p in r["players"]]
+
+
+def test_a_game_planned_ahead_keeps_its_teams(client):
+    ids = add_squad(client)
+    slots = {f"{s}{i}": ids[i + 7 * (s == "n")] for s in "bn" for i in range(7)}
+    client.put("/api/lineup", json={"slots": slots})
+    mid = client.post("/api/games", json={"kickoff": "2026-12-27T20:00", "place": "The cage"}).json()["id"]
+    m = client.get("/api/matches").json()["matches"][0]
+    assert (m["status"], m["name"], m["place"], m["played"]) == ("planned", "Sunday's game", "The cage", "2026-12-27")
+    assert m["slots"] == slots and client.get("/api/lineup").json()["slots"] == {}
+    players = client.get(f"/api/matches/{mid}").json()["players"]
+    assert len(players) == 14 and sum(p["bib"] for p in players) == 7
+    # someone drops out and someone else changes sides
+    del slots["b0"], slots["n0"]
+    slots["n0"] = ids[0]
+    client.put(f"/api/lineup?game={mid}", json={"slots": slots})
+    players = client.get(f"/api/matches/{mid}").json()["players"]
+    assert len(players) == 13 and sum(p["bib"] for p in players) == 6
+    client.patch(f"/api/matches/{mid}", json={"kickoff": "2026-12-29T19:30"})
+    assert client.get(f"/api/matches/{mid}").json()["match"]["name"] == "Tuesday's game"
+    client.delete(f"/api/squad/{ids[0]}")
+    assert "n0" not in client.get("/api/matches").json()["matches"][0]["slots"]
+    assert client.post("/api/games", json={"kickoff": "soon"}).status_code == 400

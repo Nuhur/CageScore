@@ -47,6 +47,10 @@ def con():
         if "summary" not in have:                      # made by an older version
             _con.execute("alter table matches add column summary text")
             _con.commit()
+        for c in ("kickoff", "place", "filmed", "slots", "cast"):      # games planned ahead, and naming everyone before tracking
+            if c not in have:
+                _con.execute(f"alter table matches add column {c} text")
+        _con.commit()
         if "manual" not in {r["name"] for r in _con.execute("pragma table_info(regulars)")}:      # made by 1.2.0
             _con.execute("alter table regulars add column manual integer")
             _con.commit()

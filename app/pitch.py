@@ -21,6 +21,18 @@ def landmarks(L, W, G):
     }
 
 
+def odd_one(marks, *shape):
+    """The mark that spoils the fit: the one the rest agree without. None if it isn't clear."""
+    ok = []
+    for k in marks:
+        try:
+            ok.append((Pitch({j: v for j, v in marks.items() if j != k}, *shape).error, k))
+        except ValueError:
+            pass
+    ok.sort()
+    return ok[0][1] if ok and (len(ok) == 1 or len(marks) > 5 and ok[0][0] < .4 * ok[1][0]) else None
+
+
 class Pitch:
     def __init__(self, marks, length, width, goal_width, view="side"):
         """marks: {landmark name: [pixel x, pixel y]}

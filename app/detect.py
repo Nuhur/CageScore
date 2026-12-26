@@ -126,15 +126,15 @@ class BallFinder:
 
 
 class YoloDetector:
-    def __init__(self):
+    def __init__(self, ball=True):
         self.net, device, self.speed = best_session()
         i = self.net.get_inputs()[0]
         self.input, (self.h, self.w) = i.name, i.shape[2:]
         names = {str(v).lower(): int(k) for k, v in ast.literal_eval(self.net.get_modelmeta().custom_metadata_map["names"]).items()}
         self.person = [names[n] for n in ("person", "player", "goalkeeper") if n in names]
         self.ball = [names[n] for n in ("sports ball", "ball") if n in names]
-        ball = config.MODELS / "ball.onnx"
-        self.ball_finder = BallFinder(ball, device) if ball.exists() else None
+        path = config.MODELS / "ball.onnx"
+        self.ball_finder = BallFinder(path, device) if ball and path.exists() else None
         self.far = None
         self.label = "your graphics card" if device is not None else "your processor"
         print(f"Using {self.label}: {1 / self.speed:.0f} looks a second at {self.w} x {self.h}")

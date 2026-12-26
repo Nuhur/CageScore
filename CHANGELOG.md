@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.0
+
+- Set up a game before it's played: date, kick-off, location and teams. It waits on the home page with a countdown
+- Add the video afterwards and it's matched to the right game by when it was filmed
+- New setup in three steps. Line up the pitch, name the players, then it tracks them
+- Lining up the pitch asks for one dot at a time, and dots can be dragged. If one is wrong it says which, and it remembers the last camera spot
+- Name everyone on one frozen moment before tracking starts. It finds a good moment, and shows a close-up of each person
+- Bird's eye view shows the pitch from above with everyone the same size, so players far from the camera are easy to click
+- Bibs are always green now, so there's no colour to pick. It learns the exact shade from the players named as bibs
+- Works out which way the bibs are attacking
+- Players can be clicked on the pitch map as well as in the video
+- Fixed match names being squashed in the sidebar
+
 ## 1.4.0
 
 - New Teams page. Drag players onto bibs or non-bibs and they line up 3-2-1 with a keeper

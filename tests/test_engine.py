@@ -2,8 +2,8 @@ import cv2
 import numpy as np
 import pytest
 
-from app import events, identity, keepers, ratings, squad, talk, xg
-from app.pitch import Pitch, landmarks
+from app import cast, events, identity, keepers, ratings, squad, talk, xg
+from app.pitch import Pitch, landmarks, odd_one
 from app.tracker import Tracker
 
 L, W, G = 36, 24, 3.66
@@ -237,3 +237,18 @@ def test_picked_teams_go_into_a_match(tmp_path, monkeypatch):
     assert c.post(f"/api/matches/{m}/lineup").status_code == 400
     c.delete(f"/api/squad/{a}")
     assert c.get("/api/lineup").json()["slots"] == {"n6": b}
+
+
+def test_names_land_on_the_right_dots():
+    box = lambda x: [x, 100, x + 20, 160]
+    people = [{"box": box(100), "player": 1}, {"box": box(300), "player": 2}, {"box": box(500), "player": None, "nobody": True},
+              {"box": box(700), "player": 3}, {"box": box(900), "player": None}]
+    first = [[11, *box(301), 0, 0], [12, *box(101), 0, 0], [13, *box(500), 0, 0], [15, *box(900), 0, 0]]
+    later = first + [[14, *box(706), 0, 0]]                 # missed on the first frame
+    assert sorted(cast.tie([[50, first, None], [60, later, None]], people)) == [(11, 50, 2), (12, 50, 1), (13, 50, None), (14, 60, 3)]
+
+
+def test_says_which_dot_is_wrong():
+    marks = {k: list(FLAT[k]) for k in ("corner_far_left", "corner_far_right", "corner_near_left", "corner_near_right", "half_far", "half_near")}
+    marks["half_far"] = [marks["half_far"][0] + 90, marks["half_far"][1] + 60]
+    assert odd_one(marks, L, W, G) == "half_far"

@@ -13,7 +13,7 @@ const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d
 async function api(path, method = "GET", body) {
   const r = await fetch("/api/" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try that again.");
+  if (!r.ok) throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try that again."), { odd: d.odd });
   return d;
 }
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 4000); }
@@ -31,6 +31,18 @@ function ask(title, text, yes, danger) {
 }
 const BUSY = ["converting", "analysing"];
 
+// ---------- the clock ----------
+const two = n => String(n).padStart(2, "0"), local = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+const koText = k => `${niceDate(k.slice(0, 10))}, ${k.slice(11, 16)}`;
+function until(k) {
+  const m = Math.round((new Date(k) - Date.now()) / 6e4), days = Math.round((new Date(k.slice(0, 10) + "T00:00") - new Date(local(new Date()).slice(0, 10) + "T00:00")) / 864e5), n = (v, t) => `${v} ${t}${v === 1 ? "" : "s"}`, span = v => v < 60 ? n(v, "minute") : `${n(Math.floor(v / 60), "hour")}${v % 60 ? " " + n(v % 60, "minute") : ""}`;
+  return m > 0 ? days > 1 ? `Kick-off in ${days} days` : days === 1 && m > 720 ? "Kick-off tomorrow" : `Kick-off in ${span(m)}` : m > -75 ? "Being played now" : "Played. Add the video when you're ready";
+}
+const tickClock = () => { const d = new Date(); $("#now").textContent = `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} ${two(d.getHours())}:${two(d.getMinutes())}`; $$("[data-until]").forEach(e => e.textContent = until(e.dataset.until)); };
+setInterval(tickClock, 1000); tickClock();
+// the game you'd most likely mean: the last one that has started, unless that was over 12 hours ago
+const nextGame = games => { const g = games.filter(m => m.status === "planned" && m.kickoff).sort((a, b) => a.kickoff < b.kickoff ? -1 : 1), started = g.filter(m => new Date(m.kickoff) < Date.now()); return started.reverse().find(m => Date.now() - new Date(m.kickoff) < 432e5) || g.find(m => new Date(m.kickoff) >= Date.now()) || started[0]; };
+
 // ---------- frame ----------
 function nav(m, on, title) {
   $("#nav").innerHTML = m ? `<span class="where">${esc(m.name)}</span><div class="links">` + [["page", "Match"], ["review", "Review"], ["setup", "Setup"]]
@@ -39,15 +51,15 @@ function nav(m, on, title) {
 }
 async function rail(current) {
   const at = location.hash.slice(2).split("/")[0], link = (h, i, t, on) => `<a href="${h}" class="${on ? "on" : ""}">${icon(i)}<span>${t}</span></a>`;
-  const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p") + link("#/teams", "shirt", "Teams", at === "teams");
+  const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p") + link("#/teams", "shirt", "Teams", at === "teams") + link("#/new", "film", "Add a video", at === "new");
   if (!$("#rail").children.length) $("#rail").innerHTML = top;
   const { matches } = await api("matches").catch(() => ({ matches: [] }));
-  $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}</a>`).join("") : "");
+  $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}</a>`).join("") : "");
 }
-const matchLink = m => `#/m/${m.id}/${m.status === "ready" ? (m.best ? "page" : "review") : "setup"}`;
+const matchLink = m => m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? (m.best ? "page" : "review") : "setup"}`;
 function theme(t) { document.documentElement.dataset.theme = t; try { localStorage.theme = t; } catch {} $("#theme").innerHTML = icon(t === "dark" ? "sun" : "moon"); desktop?.theme(t); }
 $("#theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-$("#railadd").innerHTML = icon("plus") + "<span>Add a match</span>";
+$("#railadd").innerHTML = icon("plus") + "<span>Set up a game</span>";
 
 // updates: the desktop window finds them, this shows them
 function updates() {
@@ -68,22 +80,22 @@ async function home() {
   const draw = tryTo(async () => {
     const d = await api("matches");
     if (location.hash.length > 2) return;
-    const last = d.matches.find(m => m.best), busy = d.matches.some(m => BUSY.includes(m.status));
+    const last = d.matches.find(m => m.best), busy = d.matches.some(m => BUSY.includes(m.status)), next = nextGame(d.matches), rest = d.matches.filter(m => m !== next);
     const load = tryTo(async e => { e.currentTarget.disabled = true; await api("demo", "POST"); toast("Loading the demo match"); rail(); draw(); });
-    if (!d.matches.length) {
-      page.innerHTML = `<div class="empty"><img src="/static/icon.svg" width="84" height="84" alt=""><h1>Film a game, get your ratings</h1><p>Put a camera up, play your match, then add the video here. You'll get player ratings, a shot map and everyone's stats.</p><div class="row"><a class="btn main" href="#/new">Add a match</a><button id="demo">Try the demo match</button></div></div>`;
-      $("#demo").onclick = load; return;
-    }
-    page.innerHTML = `<div class="home"><div>${last ? `<a class="hero mesh" href="${matchLink(last)}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
+    const people = next ? await squad() : [], n = next ? Object.keys(next.slots).length : 0, over = next && Date.now() - new Date(next.kickoff) > 45e5;
+    const plan = next ? `<section class="next"><div><h1>${esc(next.name)}</h1><p class="soft">${koText(next.kickoff)}${next.place ? `<br>${esc(next.place)}` : ""}</p><strong data-until="${next.kickoff}">${until(next.kickoff)}</strong><div class="row"><a class="btn ${over ? "main" : ""}" href="#/new/${next.id}">Add the video</a><a class="btn ${over || n ? "" : "main"}" href="#/teams/${next.id}">${n ? "Change teams or time" : "Pick the teams"}</a></div></div>${smallPitch(next, people)}</section>`
+      : `<section class="next none"><div><h1>When's the next game?</h1><p class="soft">Set the date, kick-off, place and teams now. After you've played, add the video and CageScore already knows who's in it.</p><div class="row"><a class="btn main" href="#/teams/new">Set up a game</a><a class="btn" href="#/new">Add a match you've already played</a></div></div>${smallPitch({ slots: {}, shapes: { b: "3-2-1", n: "3-2-1" } }, [])}</section>`;
+    const row = m => `<a class="fixture" href="${matchLink(m)}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
+        : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${m.status === "planned" ? `<span data-until="${m.kickoff}">${until(m.kickoff)}</span>` : BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Ready for you to review" : m.status === "failed" ? esc(m.message) : m.status === "new" ? "Needs its video" : "Needs setting up"}</span>`}
+        <button class="icon" data-del="${m.id}" aria-label="Delete ${esc(m.name)}">${icon("trash")}</button></a>`;
+    page.innerHTML = `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${last.score.bibs}<span class="soft" style="font-weight:400"> : </span>${last.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
         <div class="stars">${last.top.slice(0, 4).map(p => `<span>${face(p)}${esc(p.name)} ${rate(p.rating)}</span>`).join("")}</div></a>` : ""}
-      <div class="fixtures">${d.matches.map(m => `<a class="fixture" href="${matchLink(m)}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
-        : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Ready for you to review" : m.status === "failed" ? esc(m.message) : "Needs setting up"}</span>`}
-        <button class="icon" data-del="${m.id}" aria-label="Delete ${esc(m.name)}">${icon("trash")}</button></a>`).join("")}</div>
+      ${rest.length ? `<div class="fixtures">${rest.map(row).join("")}</div>` : ""}
       <button class="plain small" id="demo" style="margin-top:.7rem">Load the demo match</button></div>
       <section class="panel"><div class="row between"><h2>Top rated</h2>${d.season.length ? `<a href="#/players" class="small soft">Everyone</a>` : ""}</div>${d.season.length ? `<div style="margin-top:.7rem">${d.season.slice(0, 8).map((p, i) => `<a class="leader" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="soft">${i + 1}</span>${face({ name: p.name })}<span><b style="font-weight:600">${esc(p.name)}</b><br><span class="soft small">${p.games} ${p.games === 1 ? "game" : "games"}, ${p.goals} ${p.goals === 1 ? "goal" : "goals"}</span></span>${rate(p.rating)}</a>`).join("")}</div>` : `<p class="soft small" style="margin-top:.5rem">Fills up once you've counted some moments in a match.</p>`}</section></div>`;
     $("#demo").onclick = load;
-    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); if (await ask("Delete this match?", "The video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) { await api("matches/" + b.dataset.del, "DELETE"); rail(); draw(); } }));
+    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); if (await ask("Delete this match?", "Its teams, video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) { await api("matches/" + b.dataset.del, "DELETE"); rail(); draw(); } }));
     clearTimeout(timer); if (busy) timer = setTimeout(() => { rail(); draw(); }, 1500);
   });
   await draw();
@@ -168,13 +180,27 @@ function arrange(line, side, shape, role) {
   for (const id of left) out[freeSlot(out, side, shape, role(id))] = id;
   return out;
 }
-async function teams() {
-  nav(null, null, "Teams");
-  let [list, { slots: line, shapes }] = await Promise.all([squad(), api("lineup")]), sel = null;
+// both teams as dots on a pitch, for the matches page
+function smallPitch(g, people) {
+  const L = 44.4, W = L / 1.86;
+  return `<div class="field small"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg>${["b", "n"].map(side => spotsOf(g.shapes[side]).map(([x, y], i) => { const p = people.find(q => q.id === g.slots[side + i]); return `<span class="dot ${side === "b" ? "bib" : "non"} ${p ? "" : "gap"}" style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%"><i>${p ? PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name) : ""}</i>${p ? esc(p.name) : ""}</span>`; }).join("")).join("")}</div>`;
+}
+// what: a match's number, "new" for a game with no date yet, or nothing for whichever game is next
+async function teams(what) {
+  const { matches: all } = await api("matches"), games = all.filter(m => m.status === "planned").sort((a, b) => a.kickoff < b.kickoff ? -1 : 1);
+  const game = what === "new" ? null : what ? all.find(m => m.id === +what) : nextGame(all), at = "lineup" + (game ? "?game=" + game.id : "");
+  if (what && what !== "new" && !game) throw new Error("That game isn't here any more.");
+  if (game?.status === "ready") { location.replace(`#/m/${game.id}/review`); return; }
+  nav(null, null, game ? game.name : "New game"); rail(game?.id);
+  let [list, { slots: line, shapes }] = await Promise.all([squad(), api(at)]), sel = null;
+  const day = new Date(); if (day.getHours() >= 20) day.setDate(day.getDate() + 1);
+  const lastPlanned = all.filter(m => m.kickoff).sort((a, b) => a.kickoff < b.kickoff ? 1 : -1)[0], ko = game?.kickoff || `${local(day).slice(0, 10)}T${lastPlanned?.kickoff.slice(11, 16) || "20:00"}`;
+  const form = { date: ko.slice(0, 10), time: ko.slice(11, 16), place: game ? game.place || "" : all.find(m => m.place)?.place || "", name: game?.name || "" };
+  const filmed = game && game.status !== "planned";
   list = list.filter(p => p.id); const who = id => list.find(p => p.id === id);
   if (!list.length) { page.innerHTML = `<div class="empty"><h1>Add your players first</h1><p>Once they're on the Players page you can drag them into teams here.</p><a class="btn main" href="#/players">Go to players</a></div>`; return; }
-  const mini = (p, bib) => `<span class="mini ${metal(p.card.overall)}"><i>${p.card.overall}</i>${bib ? kit(true) : ""}<span class="who">${PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name)}</span><span class="nm">${esc(p.name)}</span></span>`;
-  const save = tryTo(async (next, shape = {}) => { const old = [line, shapes]; line = next; shapes = { ...shapes, ...shape }; sel = null; draw(); try { await api("lineup", "PUT", { slots: line, shapes }); } catch (e) { [line, shapes] = old; draw(); throw e; } });
+  const mini = (p, bib) => `<span class="tcard ${metal(p.card.overall)}"><i>${p.card.overall}</i>${bib ? kit(true) : ""}<span class="who">${PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name)}</span><span class="nm">${esc(p.name)}</span></span>`;
+  const save = tryTo(async (next, shape = {}) => { const old = [line, shapes]; line = next; shapes = { ...shapes, ...shape }; sel = null; draw(); try { await api(at, "PUT", { slots: line, shapes }); } catch (e) { [line, shapes] = old; draw(); throw e; } });
   const role = k => spotsOf(shapes[k[0]])[+k[1]][2], posOf = id => who(id)?.position;
   // someone already in a team, dragged to another part of their own half: what formation would that make?
   function shift(id, side, deep) {
@@ -202,9 +228,15 @@ async function teams() {
     const L = 44.4, W = L / 1.86, n = side => Object.keys(line).filter(k => k[0] === side).length, out = list.filter(p => !slotOf(p.id));
     const spots = ["b", "n"].map(side => spotsOf(shapes[side]).map(([x, y, t], i) => { const k = side + i, p = who(line[k]); return `<button class="spot ${p ? "" : "empty"} ${sel && p?.id === sel ? "sel" : ""}" data-slot="${k}" ${p ? `data-id="${p.id}"` : ""} style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} ${t}, ${p ? esc(p.name) : "empty"}">${p ? mini(p, side === "b") : t}</button>`; }).join("")).join("");
     const pickShape = side => `<select data-shape="${side}" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} formation">${SHAPES.map(x => `<option ${x === shapes[side] ? "selected" : ""}>${x}</option>`).join("")}</select>`;
-    page.innerHTML = `<div class="teamhead"><h2>${kit(true)}Bibs <span class="soft">${n("b")}</span>${pickShape("b")}</h2><div class="row"><button id="tidy" ${n("b") + n("n") ? "" : "disabled"}>Auto arrange</button><button class="plain" id="wipe" ${n("b") + n("n") ? "" : "disabled"}>Clear</button></div><h2>${pickShape("n")}Non-bibs <span class="soft">${n("n")}</span>${kit(false)}</h2></div>
+    page.innerHTML = `<form class="panel gamebar">${games.length || game ? `<div class="tabs">${(filmed ? [game, ...games] : games).map(m => `<a href="#/teams/${m.id}" class="${m.id === game?.id ? "on" : ""}">${m.kickoff ? koText(m.kickoff) : esc(m.name)}</a>`).join("")}<a href="#/teams/new" class="${game ? "" : "on"}">New game</a></div>` : ""}
+        ${filmed ? `<div class="row between"><span class="soft">Teams for ${esc(game.name)}. The video's already in.</span><a class="btn main" href="#/m/${game.id}/setup">Back to setup</a></div>` : `<div class="when"><label>Date<input type="date" data-w="date" value="${form.date}" required></label><label>Kick-off<input type="time" data-w="time" value="${form.time}" required></label><label>Location<input data-w="place" value="${esc(form.place)}" placeholder="Where are you playing?" maxlength="80" list="places"></label><label>Name<input data-w="name" value="${esc(form.name)}" placeholder="Leave blank for the day" maxlength="80"></label>
+        ${game ? `<a class="btn main" href="#/new/${game.id}">Add the video</a>` : `<button class="main">Save game</button>`}</div><datalist id="places">${[...new Set(all.map(m => m.place).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+        <p class="soft small">${game ? `<span data-until="${game.kickoff}">${until(game.kickoff)}</span>. Changes save by themselves.` : "Pick the teams below, then save. After the game, add the video here."}</p>`}</form>
+      <div class="teamhead"><h2>${kit(true)}Bibs <span class="soft">${n("b")}</span>${pickShape("b")}</h2><div class="row"><button id="tidy" ${n("b") + n("n") ? "" : "disabled"}>Auto arrange</button><button class="plain" id="wipe" ${n("b") + n("n") ? "" : "disabled"}>Clear</button></div><h2>${pickShape("n")}Non-bibs <span class="soft">${n("n")}</span>${kit(false)}</h2></div>
       <div class="pickers"><div class="field"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg><div class="half" data-side="b"></div><div class="half" data-side="n"></div>${spots}<div class="says" role="status"></div></div>
       <section class="panel pool" data-side="out"><p class="soft small">Drag someone onto a team and they go to their position. Drop them on another player to swap. Drag someone forward or back to change the formation. Drag them back here to take them out.</p>${POS.map(([k, t]) => { const ps = out.filter(p => (p.position || null) === k); return ps.length ? `<h3>${t}</h3><div class="names">${ps.map(p => `<button data-id="${p.id}" class="${p.id === sel ? "sel" : ""}"><b>${p.card.overall}</b>${esc(p.name)}</button>`).join("")}</div>` : ""; }).join("")}</section></div>`;
+    $$("[data-w]").forEach(x => { x.oninput = () => form[x.dataset.w] = x.value; if (game) x.onchange = tryTo(async () => { if (!form.date || !form.time) return; const s = await api("matches/" + game.id, "PATCH", { kickoff: `${form.date}T${form.time}`, place: form.place.trim(), ...(x.dataset.w === "name" && form.name.trim() ? { name: form.name.trim() } : {}) }); Object.assign(game, { kickoff: s.match.kickoff, name: s.match.name, place: s.match.place }); form.name = game.name; if (!$(".gamebar", page)) return rail(); nav(null, null, game.name); rail(game.id); $("[data-w=name]", page).value = form.name; $("[data-until]", page).dataset.until = game.kickoff; $(".gamebar .on", page).textContent = koText(game.kickoff); tickClock(); }); });
+    $(".gamebar").onsubmit = tryTo(async e => { e.preventDefault(); if (game) return; const { id } = await api("games", "POST", { kickoff: `${form.date}T${form.time}`, place: form.place, name: form.name }); location.hash = "#/teams/" + id; toast("Game saved. Add the video here once you've played."); });
     $("#tidy").onclick = () => save(arrange(arrange(line, "b", shapes.b, posOf), "n", shapes.n, posOf));
     $$("[data-shape]").forEach(x => x.onchange = () => save(arrange(line, x.dataset.shape, x.value, posOf), { [x.dataset.shape]: x.value }));
     $("#wipe").onclick = tryTo(async () => { if (await ask("Clear both teams?", "Everyone goes back to the list.", "Clear", true)) save({}); });
@@ -234,40 +266,73 @@ async function teams() {
   draw();
 }
 
-// ---------- add a match ----------
-function add() {
-  nav(null, null, "Add a match");
-  const sizes = { "Our pitch": [44.4, 27, 3.7], "5-a-side": [36, 24, 3.66], "7-a-side": [55, 37, 3.66], "11-a-side": [100, 64, 7.32] };
+// ---------- add the video ----------
+// When a phone started recording is written inside the file, so it can be matched to a game before it's copied in
+async function filmedAt(file) {
+  try {
+    for (let at = 0, i = 0; i < 60 && at < file.size; i++) {
+      const h = new DataView(await file.slice(at, at + 32).arrayBuffer()); if (h.byteLength < 24) break;
+      let n = h.getUint32(0); if (n === 1) n = Number(h.getBigUint64(8));
+      if (h.getUint32(4) === 0x6d6f6f76) {      // "moov", and "mvhd" comes first inside it
+        if (h.getUint32(12) !== 0x6d766864) break;
+        const s = h.getUint8(16) ? Number(h.getBigUint64(20)) : h.getUint32(20), d = new Date((s - 2082844800) * 1000);
+        return d.getFullYear() > 2015 && d < Date.now() + 864e5 ? d : null;
+      }
+      if (n < 8) break; at += n;
+    }
+  } catch {}
+  return null;
+}
+async function add(id) {
+  const { matches: all } = await api("matches"), waiting = all.filter(m => m.status === "planned" || (m.id === id && ["new", "failed"].includes(m.status)));
+  let game = waiting.find(m => m.id === id) || null, film = null, chosen = !!game;
+  nav(null, null, "Add the video"); rail(game?.id);
+  const sizes = { "Our pitch": [44.4, 27, 3.7], "5-a-side": [36, 24, 3.66], "7-a-side": [55, 37, 3.66], "11-a-side": [100, 64, 7.32] }, last = all.find(m => m.detector !== "demo" && ["ready", "setup"].includes(m.status)) || game || { view: "corner", length: 44.4, width: 27, goal_width: 3.7 };
+  const label = m => m.kickoff ? `${m.name}, ${koText(m.kickoff)}` : m.name;
   page.innerHTML = `<form class="form stack">
     <label class="drop panel">${icon("film")}<b id="fname">Drop the match video here</b><span class="soft small" id="fsub">or click to choose a file</span><input type="file" accept="video/*,.mkv,.mts" required aria-label="Match video"></label>
-    <section class="panel stack"><div class="two"><label>Match name<input name="name" placeholder="Saturday at the cage" maxlength="80"></label><label>Date<input type="date" name="played" value="${new Date().toLocaleDateString("en-CA")}"></label></div>
-    <div><span class="soft small">Where was the camera?</span><div class="seg" style="display:flex;margin-top:.3rem"><button type="button" class="grow on" data-view="end">Behind a goal</button><button type="button" class="grow" data-view="corner">In a corner</button><button type="button" class="grow" data-view="side">On the sideline</button></div><input type="hidden" name="view" value="end"></div>
-    <div><span class="soft small">Pitch size</span><div class="seg" style="display:flex;margin-top:.3rem">${Object.keys(sizes).map((k, i) => `<button type="button" data-s="${k}" class="grow ${i ? "" : "on"}">${k}</button>`).join("")}</div></div>
-    <div class="three"><label>Length (m)<input name="length" type="number" step="any" value="44.4" required></label><label>Width (m)<input name="width" type="number" step="any" value="27" required></label><label>Goal width (m)<input name="goal_width" type="number" step="any" value="3.7" required></label></div>
-    <p class="soft small">Length is goal to goal. Shot distances depend on these, so use the real size if you know it.</p></section>
+    <section class="panel stack"><label>Which game is this?<select name="game">${waiting.sort((a, b) => (a.kickoff || "") < (b.kickoff || "") ? 1 : -1).map(m => `<option value="${m.id}">${esc(label(m))}</option>`).join("")}<option value="">A game I didn't set up</option></select></label><p class="small" id="match"></p>
+    <div class="two" id="fresh"><label>Match name<input name="name" placeholder="Saturday at the cage" maxlength="80"></label><label>Date<input type="date" name="played" value="${local(new Date()).slice(0, 10)}"></label></div>
+    <div><span class="soft small">Where was the camera?</span><div class="seg" style="display:flex;margin-top:.3rem">${[["corner", "In a corner"], ["end", "Behind a goal"], ["side", "On the sideline"]].map(([v, t]) => `<button type="button" class="grow ${v === last.view ? "on" : ""}" data-view="${v}">${t}</button>`).join("")}</div><input type="hidden" name="view" value="${last.view}"></div>
+    <details><summary>Pitch size <span class="soft" id="size"></span></summary><div class="seg" style="display:flex;margin:.8rem 0">${Object.keys(sizes).map(k => `<button type="button" data-s="${k}" class="grow">${k}</button>`).join("")}</div>
+    <div class="three"><label>Length (m)<input name="length" type="number" step="any" value="${last.length}" required></label><label>Width (m)<input name="width" type="number" step="any" value="${last.width}" required></label><label>Goal width (m)<input name="goal_width" type="number" step="any" value="${last.goal_width}" required></label></div></details></section>
     <div id="up" hidden><div class="pbar"><i></i></div><p class="soft small" style="margin-top:.5rem">Copying the video in. Stay on this page until it's done.</p></div>
-    <button class="main wide" style="min-height:46px">Add match</button></form>`;
-  const f = $("form"), file = $("[type=file]", f), drop = $(".drop", f);
-  const picked = () => { const v = file.files[0]; if (!v) return; $("#fname").textContent = v.name; $("#fsub").textContent = v.size > 1e9 ? (v.size / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(v.size / 1e6)) + " MB"; };
+    <button class="main wide" style="min-height:46px">Add the video</button></form>`;
+  const f = $("form"), file = $("[type=file]", f), drop = $(".drop", f), box = $("[name=game]", f), val = k => $(`[name=${k}]`, f);
+  const show = why => {
+    box.value = game?.id ?? ""; $("#fresh").hidden = !!game; const n = game?.slots ? Object.keys(game.slots).length : 0;
+    $("#match").innerHTML = [why, game?.status === "planned" ? n ? `${n} players are already in the teams.` : `<a href="#/teams/${game.id}" style="text-decoration:underline">No teams picked yet</a>` : ""].filter(Boolean).join(" ");
+    $("#size").textContent = `${val("length").value} x ${val("width").value} m`; $$("[data-s]").forEach(b => b.classList.toggle("on", sizes[b.dataset.s].every((v, i) => v === +val(["length", "width", "goal_width"][i]).value)));
+  };
+  box.onchange = () => { game = waiting.find(m => m.id === +box.value) || null; chosen = true; show(); };
+  const picked = tryTo(async () => {
+    const v = file.files[0]; if (!v) return; $("#fname").textContent = v.name; $("#fsub").textContent = v.size > 1e9 ? (v.size / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(v.size / 1e6)) + " MB";
+    film = await filmedAt(v); if (!film) return show();
+    const t = local(film), said = `Filmed ${koText(t)}.`; $("[name=played]", f).value = t.slice(0, 10);
+    const near = m => m.kickoff && Math.abs(film - new Date(m.kickoff)), best = waiting.filter(m => m.kickoff && film - new Date(m.kickoff) > -36e5 && film - new Date(m.kickoff) < 54e5).sort((a, b) => near(a) - near(b))[0];
+    if (best && !chosen) game = best;
+    show(game && best === game ? `${said} That fits this game.` : best ? `<span class="bad">${said} That looks more like ${esc(label(best))}.</span>` : game?.kickoff ? `<span class="bad">${said} That's not when this game was, so check it's the right one.</span>` : said);
+  });
   file.onchange = picked;
   drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); }; drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) { file.files = e.dataTransfer.files; picked(); } };
-  $$("[data-view]").forEach(b => b.onclick = () => { $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); $("[name=view]", f).value = b.dataset.view; });
-  $$("[data-s]").forEach(b => b.onclick = () => { $$("[data-s]").forEach(x => x.classList.toggle("on", x === b)); ["length", "width", "goal_width"].forEach((n, i) => $(`[name=${n}]`, f).value = sizes[b.dataset.s][i]); });
-  let xhr; leave = () => xhr?.abort();
+  $$("[data-view]").forEach(b => b.onclick = () => { $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); val("view").value = b.dataset.view; });
+  $$("[data-s]").forEach(b => b.onclick = () => { ["length", "width", "goal_width"].forEach((n, i) => val(n).value = sizes[b.dataset.s][i]); show($("#match").innerHTML && ""); });
+  $$("details input", f).forEach(x => x.oninput = () => show());
+  show(); let xhr; leave = () => xhr?.abort();
   f.onsubmit = tryTo(async e => {
-    e.preventDefault();
-    const v = Object.fromEntries(new FormData(f)), btn = $("button.main", f);
+    e.preventDefault(); const v = Object.fromEntries(new FormData(f)), btn = $("button.main", f), where = { view: v.view, length: +v.length, width: +v.width, goal_width: +v.goal_width };
     btn.disabled = true;
     try {
-      const { id } = await api("matches", "POST", v);
+      if (!game) { const { id } = await api("matches", "POST", { ...where, name: v.name, played: v.played }); game = { id, status: "new", name: v.name || "Match" }; waiting.push(game); box.add(new Option(game.name, id)); show(); }
+      await api("matches/" + game.id, "PATCH", { ...where, filmed: film ? local(film) : null });
       $("#up").hidden = false;
       await new Promise((ok, no) => {
-        xhr = new XMLHttpRequest(); xhr.open("PUT", `/api/matches/${id}/video`);
+        xhr = new XMLHttpRequest(); xhr.open("PUT", `/api/matches/${game.id}/video`);
         xhr.upload.onprogress = p => $("#up i").style.width = 100 * p.loaded / p.total + "%";
         xhr.onload = () => xhr.status < 300 ? ok() : no(new Error("The video couldn't be saved. Check you have enough disk space.")); xhr.onerror = () => no(new Error("The copy stopped. Try again.")); xhr.send(file.files[0]);
       });
-      location.hash = `#/m/${id}/setup`;
+      location.hash = `#/m/${game.id}/setup`;
     } finally { btn.disabled = false; }
   });
 }
@@ -305,65 +370,174 @@ class Player {
   end() { this.alive = false; this.v.pause(); this.v.removeAttribute("src"); this.v.load(); }
 }
 
+// ---------- bird's eye ----------
+// The whole pitch from above, filling the video's space. Everyone is the same size, with their
+// close-up from the video on their spot, so people far from the camera are as easy to pick as the near ones.
+class Bird {
+  constructor(P, key, first) {
+    this.P = P; this.m = P.m; this.spots = []; this.key = key; this.on = first; try { const v = localStorage[key]; if (v) this.on = v === "1"; } catch {}
+    const L = this.m.length, W = this.m.width, w = this.m.w, h = this.m.h, z = this.z = Math.min(w * .93 / L, h * .87 / W); this.x0 = (w - L * z) / 2; this.y0 = (h - W * z) / 2;
+    this.grass = new Image(); this.grass.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${-this.x0 / z} ${-this.y0 / z} ${w / z} ${h / z}">${pitchLines(L, W, this.m.goal_width)}</svg>`);
+    const b = document.createElement("div"); b.className = "seg eye"; b.innerHTML = `<button data-eye="1">Bird's eye</button><button data-eye="0">Camera</button>`; $(".screen", P.box).append(b);
+    const mark = () => $$("button", b).forEach(e => { const on = (e.dataset.eye === "1") === this.on; e.classList.toggle("on", on); e.setAttribute("aria-pressed", on); });
+    $$("button", b).forEach(e => e.onclick = () => { this.on = e.dataset.eye === "1"; try { localStorage[key] = +this.on; } catch {} mark(); this.changed?.(); }); mark();
+  }
+  // people: [{key, x, y, box, bib, name, sel, hover, off}], pic: where the close-ups are cut from
+  draw(g, people, pic, ball) {
+    const { x0, y0, z } = this, { w, h, view } = this.m, r = h * .05, css = getComputedStyle(document.documentElement);
+    g.fillStyle = css.getPropertyValue("--pitch"); g.fillRect(0, 0, w, h); if (this.grass.complete) g.drawImage(this.grass, 0, 0);
+    g.textAlign = "center"; g.textBaseline = "alphabetic"; g.font = `500 ${h * .02}px Archivo,sans-serif`; g.fillStyle = "#ffffffb0";
+    if (view === "side") g.fillText("Camera side", w / 2, h - h * .02); else { g.save(); g.translate(h * .028, h / 2); g.rotate(-Math.PI / 2); g.fillText("Camera end", 0, 0); g.restore(); }
+    const at = people.map(p => ({ p, tx: x0 + p.x * z, ty: y0 + p.y * z })); for (const a of at) { a.x = a.tx; a.y = a.ty; }
+    for (let n = 0; n < 24; n++) for (let i = 0; i < at.length; i++) for (let j = 0; j < i; j++) {      // people standing together get nudged apart
+      const a = at[i], b = at[j], sx = (a.x - b.x) / 2.15, sy = (a.y - b.y) / 2.75, d = Math.hypot(sx, sy); if (d >= r) continue;
+      const k = (r - d) / 2 / (d || 1), ux = d ? sx * k * 2.15 : 0, uy = d ? sy * k * 2.75 : r; a.x += ux; a.y += uy; b.x -= ux; b.y -= uy;
+    }
+    for (const a of at) { a.x = Math.max(r * 1.1, Math.min(w - r * 1.1, a.x)); a.y = Math.max(r * 1.1, Math.min(h - r * 1.75, a.y)); }
+    if (ball) { g.beginPath(); g.arc(x0 + ball[0] * z, y0 + ball[1] * z, h * .011, 0, 7); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#0b0f12"; g.lineWidth = h * .003; g.stroke(); }
+    const s = pic ? (pic.naturalWidth || pic.videoWidth || w) / w : 1;
+    for (const a of at) if (Math.hypot(a.x - a.tx, a.y - a.ty) > r * .3) { g.beginPath(); g.moveTo(a.tx, a.ty); g.lineTo(a.x, a.y); g.strokeStyle = "#ffffff80"; g.lineWidth = h * .003; g.stroke(); g.beginPath(); g.arc(a.tx, a.ty, h * .006, 0, 7); g.fillStyle = "#fff"; g.fill(); }
+    for (const { p, x, y } of at) {
+      const [x1, y1, x2, y2] = p.box, side = Math.max(12, (y2 - y1) * .68), c = p.off ? "#7d8b90" : p.bib ? "#4be04f" : "#e6ecf4"; g.globalAlpha = p.off && !p.sel ? .45 : 1;
+      g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#10352c"; g.fill(); g.clip(); g.imageSmoothingQuality = "high"; if (pic) g.drawImage(pic, ((x1 + x2) / 2 - side / 2) * s, (y1 - side * .06) * s, side * s, side * s, x - r, y - r, 2 * r, 2 * r); g.restore();
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.strokeStyle = c; g.lineWidth = h * .007; g.stroke(); if (p.sel || p.hover) { g.beginPath(); g.arc(x, y, r + h * .008, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = h * (p.sel ? .007 : .003); g.stroke(); }
+      const T = p.name; if (T) { g.font = `700 ${h * .021}px Archivo,sans-serif`; const tw = g.measureText(T).width + h * .016; g.fillStyle = p.sel ? "#fff" : c; g.beginPath(); g.roundRect(x - tw / 2, y + r - h * .008, tw, h * .031, h * .006); g.fill(); g.fillStyle = p.bib && !p.sel ? "#06210a" : "#10151c"; g.fillText(T, x, y + r + h * .0145); }
+      g.globalAlpha = 1;
+    }
+    this.spots = at.map(a => ({ key: a.p.key, x: a.x, y: a.y, r: r * 1.15 }));
+  }
+  hit([x, y]) { return this.spots.map(s => [Math.hypot(s.x - x, s.y - y), s]).filter(([d, s]) => d < s.r).sort((a, b) => a[0] - b[0])[0]?.[1].key ?? null; }
+}
+
 // ---------- setup ----------
+// Three steps: line the pitch up, say who's who on one frozen frame, then it tracks them.
+const stepper = n => `<ol class="stepper">${["Line up the pitch", "Name the players", "Track the match"].map((t, i) => `<li class="${i + 1 === n ? "on" : i + 1 < n ? "done" : ""}" ${i + 1 === n ? `aria-current="step"` : ""}><b>${i + 1}</b>${t}</li>`).join("")}</ol>`;
 async function setup(id) {
-  let s = await api("matches/" + id), m = s.match, timer;
+  const s = await api("matches/" + id), m = s.match;
+  if (m.status === "planned") { location.replace("#/teams/" + id); return; }
   nav(m, "setup");
   if (["new", "failed"].includes(m.status)) {
-    page.innerHTML = `<div class="empty"><h1>This match has no video</h1><p>${esc(m.message || "The video didn't finish copying.")}</p><p>Delete it from the matches list and add it again.</p><a class="btn main" href="#/">Back to matches</a></div>`; return;
+    page.innerHTML = `<div class="empty"><h1>This match has no video</h1><p>${esc(m.message || "The video didn't finish copying.")}</p><a class="btn main" href="#/new/${id}">Add the video</a></div>`; return;
   }
-  if (["converting", "analysing"].includes(m.status)) {
-    page.innerHTML = `<div class="empty"><h1>${m.status === "converting" ? "Getting the video ready" : "Finding everyone"}</h1><p id="msg"></p><div class="pbar" style="width:min(460px,70vw)"><i></i></div><p class="soft">You can leave this page. Just keep the app running.</p></div>`;
-    const poll = tryTo(async () => { m = (await api("matches")).matches.find(x => x.id === id) || m; if (!$("#msg")) return; $("#msg").textContent = m.message; $(".pbar i").style.width = m.progress * 100 + "%"; if (["converting", "analysing"].includes(m.status)) timer = setTimeout(poll, 1200); else m.status === "ready" ? location.hash = `#/m/${id}/review` : route(); });
+  if (BUSY.includes(m.status)) {
+    let now = m, timer; const conv = m.status === "converting";
+    page.innerHTML = `${conv ? "" : stepper(3)}<div class="empty"><h1>${conv ? "Getting the video ready" : "Tracking everyone"}</h1><p id="msg"></p><div class="pbar" style="width:min(460px,70vw)"><i></i></div><p class="soft">You can leave this page. Just keep the app running.</p></div>`;
+    const poll = tryTo(async () => { now = (await api("matches")).matches.find(x => x.id === id) || now; if (!$("#msg")) return; $("#msg").textContent = now.message; $(".pbar i").style.width = now.progress * 100 + "%"; if (BUSY.includes(now.status) && now.status === m.status) timer = setTimeout(poll, 1200); else now.status === "ready" ? location.hash = `#/m/${id}/review` : route(); });
     leave = () => clearTimeout(timer); poll(); return;
   }
-  const L = m.length, W = m.width, G = m.goal_width;
-  const spots = { corner_far_left: [0, 0, "far left corner"], half_far: [L / 2, 0, "halfway line, far side"], corner_far_right: [L, 0, "far right corner"], left_post_far: [0, W / 2 - G / 2, "left goal, far post"], left_post_near: [0, W / 2 + G / 2, "left goal, near post"], centre: [L / 2, W / 2, "centre spot"], right_post_far: [L, W / 2 - G / 2, "right goal, far post"], right_post_near: [L, W / 2 + G / 2, "right goal, near post"], corner_near_left: [0, W, "near left corner"], half_near: [L / 2, W, "halfway line, near side"], corner_near_right: [L, W, "near right corner"] };
-  const end = m.view !== "side", turn = `matrix(0 -1 1 0 0 ${L})`;      // behind a goal, the diagram stands upright like the video
-  if (end) { const t = { corner_far_left: "near left corner", corner_near_left: "near right corner", corner_far_right: "far left corner", corner_near_right: "far right corner", half_far: "halfway line, left side", half_near: "halfway line, right side", left_post_far: "near goal, left post", left_post_near: "near goal, right post", right_post_far: "far goal, left post", right_post_near: "far goal, right post" }; for (const k in t) spots[k][2] = t[k]; }
-  const order = m.view === "corner" ? ["corner_far_right", "corner_near_right", "corner_near_left", "corner_far_left", "half_far", "half_near", "left_post_far", "left_post_near", "right_post_far", "right_post_near", "centre"] : end ? ["corner_far_right", "corner_near_right", "half_far", "half_near", "left_post_far", "left_post_near", "right_post_far", "right_post_near", "centre", "corner_far_left", "corner_near_left"] : Object.keys(spots);
-  let marks = { ...(m.corners || {}) }, mode = "mark", cur = order.find(k => !marks[k]), err = "", bibRgb = null, mouse = null;
-  page.innerHTML = `<div class="work"><div id="vid"></div><aside class="side panel"><ol class="steps">
-    <li><h2>Mark the pitch</h2>${m.view === "corner" ? `<p class="small soft">The goal nearest the camera is at the bottom.</p>` : ""}<p class="small" id="hint"></p><svg class="marks" viewBox="${-L * .06} ${-L * .06} ${(end ? W : L) + L * .12} ${(end ? L : W) + L * .12}" style="max-height:340px"></svg><p class="small" id="fit"></p><button class="plain" id="clear" style="margin-left:-.5rem">Clear all points</button></li>
-    <li><h2>Pick the bib colour</h2><div class="row"><span class="swatch"></span><button id="bib">Click a bib in the video</button></div></li>
-    <li><h2>Which way are the bibs attacking?</h2><div class="seg">${end ? `<button data-d="right">Away from the camera</button><button data-d="left">Towards it</button>` : `<button data-d="left">Left</button><button data-d="right">Right</button>`}</div><div class="row small"><button data-t="switch_frame">Teams swap ends here</button><span></span></div></li>
-    <li><h2>Cut out the warm-up</h2><div class="row small"><button data-t="start_frame">Game starts here</button><span></span></div><div class="row small"><button data-t="end_frame">Game ends here</button><span></span></div></li>
-    <li><button class="main" id="go"></button>${m.message ? `<p class="bad small">${esc(m.message)}</p>` : ""}</li></ol></aside></div>`;
+  m.corners && setup.step !== id + "/1" ? whoStep(id, s) : pitchStep(id, s);
+}
+
+// ----- step 1: where's the pitch -----
+function pitchStep(id, s) {
+  let m = s.match; const L = m.length, W = m.width, G = m.goal_width, end = m.view !== "side", turn = `matrix(0 -1 1 0 0 ${L})`;      // behind a goal, the diagram stands upright like the video
+  const at = { corner_far_left: [0, 0], half_far: [L / 2, 0], corner_far_right: [L, 0], left_post_far: [0, W / 2 - G / 2], left_post_near: [0, W / 2 + G / 2], centre: [L / 2, W / 2], right_post_far: [L, W / 2 - G / 2], right_post_near: [L, W / 2 + G / 2], corner_near_left: [0, W], half_near: [L / 2, W], corner_near_right: [L, W] };
+  const say = end ? { corner_far_right: "far left corner", corner_near_right: "far right corner", half_far: "left end of the halfway line", half_near: "right end of the halfway line", centre: "centre spot", corner_far_left: "near left corner", corner_near_left: "near right corner", right_post_far: "far goal, bottom of the left post", right_post_near: "far goal, bottom of the right post", left_post_far: "near goal, bottom of the left post", left_post_near: "near goal, bottom of the right post" }
+    : { corner_far_left: "far left corner", corner_far_right: "far right corner", half_far: "far end of the halfway line", half_near: "near end of the halfway line", corner_near_left: "near left corner", corner_near_right: "near right corner", centre: "centre spot", left_post_far: "left goal, bottom of the far post", left_post_near: "left goal, bottom of the near post", right_post_far: "right goal, bottom of the far post", right_post_near: "right goal, bottom of the near post" };
+  const order = m.view === "corner" ? ["corner_far_right", "corner_near_right", "half_far", "half_near", "corner_near_left", "corner_far_left", "right_post_far", "right_post_near", "left_post_far", "left_post_near", "centre"] : Object.keys(say);
+  const again = !m.corners && s.last_marks; let marks = { ...(m.corners || s.last_marks || {}) }, cant = new Set(), cur = null, err = "", odd = null, more = false, mouse = null, held = null, drawn = s.outline;
+  const n = () => Object.keys(marks).length, ask = () => order.find(k => !marks[k] && !cant.has(k)) || null;
+  page.innerHTML = `${stepper(1)}<div class="work"><div id="vid"></div><aside class="side panel" id="help"></aside></div>`;
   const P = new Player($("#vid"), m, s.fps, x => {
     const u = m.w / 1280;
-    if (s.outline && Object.keys(marks).length > 3 && !err) for (const [k, c] of [["lines", "#fff"], ["goals", "#1fd36e"]]) for (const l of s.outline[k]) { x.beginPath(); l.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.strokeStyle = c; x.globalAlpha = .8; x.lineWidth = (k === "goals" ? 5 : 2) * u; x.stroke(); x.globalAlpha = 1; }
-    for (const [k, p] of Object.entries(marks)) { x.beginPath(); x.arc(...p, 7 * u, 0, 7); x.strokeStyle = k === cur && mode === "mark" ? "#1fd36e" : "#fff"; x.lineWidth = 3 * u; x.stroke(); x.beginPath(); x.arc(...p, 1.5 * u, 0, 7); x.fillStyle = "#fff"; x.fill(); }
-    if (mouse) { const [mx, my] = mouse, z = $(".loupe").getContext("2d"), r = 26 * u; z.fillStyle = "#000"; z.fillRect(0, 0, 180, 180); z.drawImage(P.v, mx - r, my - r, 2 * r, 2 * r, 0, 0, 180, 180); z.strokeStyle = "#1fd36e"; z.beginPath(); z.moveTo(90, 60); z.lineTo(90, 120); z.moveTo(60, 90); z.lineTo(120, 90); z.stroke(); }
+    if (drawn && n() > 3 && !err) for (const [k, c] of [["lines", "#fff"], ["goals", "#1fd36e"]]) for (const l of drawn[k]) { x.beginPath(); l.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.strokeStyle = c; x.globalAlpha = .85; x.lineWidth = (k === "goals" ? 5 : 2.5) * u; x.stroke(); x.globalAlpha = 1; }
+    for (const [k, p] of Object.entries(marks)) { x.beginPath(); x.arc(...p, 9 * u, 0, 7); x.fillStyle = "#0006"; x.fill(); x.strokeStyle = k === odd ? "#ff6b6b" : k === held ? "#1fd36e" : "#fff"; x.lineWidth = 3 * u; x.stroke(); x.beginPath(); x.arc(...p, 1.5 * u, 0, 7); x.fillStyle = "#fff"; x.fill(); }
+    if (mouse) { const [mx, my] = mouse, z = loupe.getContext("2d"), r = 26 * u; z.fillStyle = "#000"; z.fillRect(0, 0, 180, 180); z.drawImage(P.v, mx - r, my - r, 2 * r, 2 * r, 0, 0, 180, 180); z.strokeStyle = "#1fd36e"; z.beginPath(); z.moveTo(90, 60); z.lineTo(90, 120); z.moveTo(60, 90); z.lineTo(120, 90); z.stroke(); }
   });
   const loupe = document.createElement("canvas"); loupe.className = "loupe"; loupe.width = loupe.height = 180; loupe.hidden = true; $(".screen").append(loupe);
-  P.c.onpointermove = e => { mouse = P.at(e); const r = P.c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; loupe.hidden = false; loupe.style.left = (x > r.width - 230 ? x - 210 : x + 30) + "px"; loupe.style.top = Math.max(0, Math.min(r.height - 186, y - 90)) + "px"; };
-  P.c.onpointerleave = () => { mouse = null; loupe.hidden = true; };
   if (m.start_frame) P.seek(m.start_frame);
-  const n = () => Object.keys(marks).length;
   const draw = () => {
-    $("#hint").textContent = mode !== "mark" ? "Pick a point on the diagram to go back to marking." : cur ? `Click the ${spots[cur][2]} in the video. If it's out of shot, pick a different point below.` : "Every point is marked.";
-    $("#fit").textContent = err || (n() < 4 ? `${n()} of at least 4 marked. Spread them out.` : "The white lines should sit on the real pitch lines. Add more points or redo any that are off."); $("#fit").className = "small" + (err ? " bad" : "");
-    $(".marks").innerHTML = `<g transform="${end ? turn : ""}">` + pitchLines(L, W, G) + Object.entries(spots).map(([k, [x, y, t]]) => `<g data-k="${k}" tabindex="0" role="button" aria-label="${t}${marks[k] ? ", marked" : ""}"><circle cx="${x}" cy="${y}" r="${L * .028}" fill="${k === cur && mode === "mark" ? "#1fd36e" : marks[k] ? "#fff" : "#10352c"}" stroke="#fff" stroke-width="${L * .006}"/></g>`).join("") + "</g>";
-    $$(".marks g[data-k]").forEach(g => { g.onclick = () => { cur = g.dataset.k; mode = "mark"; draw(); }; g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); g.onclick(); } }; });
-    $("#bib").classList.toggle("on", mode === "bib"); $("#bib").textContent = mode === "bib" ? "Now click someone's bib" : m.bib_lab ? "Pick again" : "Click a bib in the video";
-    if (bibRgb) $(".swatch").style.background = `rgb(${bibRgb})`; else if (m.bib_lab) { const [l, a, b] = m.bib_lab; $(".swatch").style.background = `lab(${l / 2.55}% ${a - 128} ${b - 128})`; }
-    $$("[data-d]").forEach(b => b.classList.toggle("on", m.bibs_attack === b.dataset.d));
-    $$("[data-t]").forEach(b => { const v = m[b.dataset.t], el = b.nextElementSibling; el.innerHTML = v ? `${clock(v, s.fps)} <button class="plain">Remove</button>` : `<span class="soft">${b.dataset.t === "switch_frame" ? "They don't swap" : b.dataset.t === "start_frame" ? "Start of the video" : "End of the video"}</span>`; const q = $("button", el); if (q) q.onclick = () => save({ [b.dataset.t]: null }); });
-    $("#go").textContent = m.status === "ready" ? "Find everyone again" : "Find everyone"; $("#go").disabled = n() < 4 || !!err || !m.bib_lab;
+    if (!marks[cur]) cur = ask(); const enough = n() >= 4, fits = enough && !err, asking = cur && !marks[cur] && (!fits || more);
+    const g = `<svg class="marks" viewBox="${-L * .06} ${-L * .06} ${(end ? W : L) + L * .12} ${(end ? L : W) + L * .12}" style="max-height:300px"><g transform="${end ? turn : ""}">${pitchLines(L, W, G)}${Object.entries(at).map(([k, [x, y]]) => `<g data-k="${k}" tabindex="0" role="button" aria-label="${say[k]}${marks[k] ? ", placed" : ""}"><circle cx="${x}" cy="${y}" r="${L * (asking && k === cur ? .036 : .02)}" class="${asking && k === cur ? "ask" : ""}" fill="${k === odd ? "#ff6b6b" : asking && k === cur ? "#1fd36e" : marks[k] ? "#fff" : "#10352c"}" stroke="#fff" stroke-width="${L * .005}"/></g>`).join("")}</g></svg>`;
+    $("#help").innerHTML = (err ? `<h2>That doesn't line up</h2><p>${odd ? `The <b>${say[odd]}</b> looks off. Drag the red dot to the right place.` : "One of the dots is in the wrong place. Drag it to where it should be, or start again."}</p>`
+      : fits && !more ? `<h2>${again && !m.corners ? "Same camera spot as last time?" : "Do the white lines sit on the pitch?"}</h2><p class="soft">${again && !m.corners ? "This is where the pitch was in your last match. If it's a bit off, drag the dots until the lines fit." : "If they're a bit off, drag any dot until they fit."}</p><div class="row"><button class="main" id="ok">Yes, that fits</button><button id="more">Add another dot</button></div>`
+      : asking ? `<p class="soft small">Dot ${Math.min(n() + 1, 11)}${enough ? "" : " of 4"}</p><h2>Click the ${say[cur]} in the video</h2><p class="soft">It's the green dot below.</p><div class="row"><button id="cant">Can't see it</button>${more ? `<button class="plain" id="enough">That's enough</button>` : ""}</div>` : `<h2>Not enough to go on</h2><p>At least four of these need to be in the picture. Pick one below that you can see.</p>`)
+      + g + `<p class="small soft">${end ? "The camera is at the bottom of this picture. " : ""}You can also click a dot here to place that one next.</p>${n() ? `<button class="plain" id="clear">Start again</button>` : ""}`;
+    const on = (q, f) => { if ($(q)) $(q).onclick = f; };
+    on("#ok", tryTo(async () => { if (!m.corners) await save(true); if (err) return; setup.step = null; whoStep(id, { ...s, match: { ...m } }); })); on("#more", () => { more = true; cur = ask(); draw(); }); on("#enough", () => { more = false; draw(); });
+    on("#cant", () => { cant.add(cur); cur = ask(); draw(); }); on("#clear", () => { marks = {}; cant.clear(); cur = null; err = ""; odd = null; more = false; draw(); });
+    $$(".marks g[data-k]").forEach(g => { g.onclick = () => { const k = g.dataset.k; cant.delete(k); delete marks[k]; cur = k; more = n() >= 4; err = ""; odd = null; draw(); }; g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); g.onclick(); } }; });
   };
-  const save = tryTo(async b => { s = await api("matches/" + id, "PATCH", b); m = s.match; draw(); });
-  const saveMarks = async () => { err = ""; if (n() >= 4) try { s = await api("matches/" + id, "PATCH", { corners: marks }); m = s.match; } catch (e) { err = e.message; } draw(); };
-  P.c.onclick = tryTo(async e => {
-    const p = P.at(e);
-    if (mode === "bib") { const r = await api(`matches/${id}/bib-colour`, "POST", { frame: P.frame, x: p[0], y: p[1] }); bibRgb = r.rgb; m.bib_lab = r.bib_lab; mode = "mark"; draw(); return; }
-    if (!cur) return; marks[cur] = p; cur = order.find(k => !marks[k]); await saveMarks();
+  const save = async force => { err = ""; odd = null; if (n() >= 4) try { const d = await api("matches/" + id, "PATCH", { corners: marks }); m = s.match = d.match; drawn = s.outline = d.outline; more = false; } catch (e) { err = e.message; odd = e.odd; } draw(); };
+  const near = p => Object.entries(marks).map(([k, q]) => [Math.hypot(q[0] - p[0], q[1] - p[1]), k]).filter(q => q[0] < 16 * m.w / 1280).sort((a, b) => a[0] - b[0])[0]?.[1];
+  P.c.onpointermove = e => { mouse = P.at(e); if (held) marks[held] = mouse; P.c.style.cursor = held ? "grabbing" : near(mouse) ? "grab" : ""; const r = P.c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; loupe.hidden = false; loupe.style.left = (x > r.width - 230 ? x - 210 : x + 30) + "px"; loupe.style.top = Math.max(0, Math.min(r.height - 186, y - 90)) + "px"; };
+  P.c.onpointerleave = () => { if (held) return; mouse = null; loupe.hidden = true; };
+  P.c.onpointerdown = e => { const p = P.at(e); held = near(p) || null; if (held) P.c.setPointerCapture(e.pointerId); };
+  P.c.onpointerup = tryTo(async e => { const p = P.at(e); if (held) { marks[held] = p; held = null; return save(); } if (cur && !marks[cur] && (n() < 4 || more || err)) { marks[cur] = p; cur = null; await save(); } });
+  leave = () => P.end();
+  // last time's dots are only kept once you say they fit, but the lines are drawn straight away
+  if (again) api(`matches/${id}/outline`, "POST", { corners: marks }).then(o => drawn = o).catch(() => { marks = {}; draw(); });
+  draw();
+}
+
+// ----- step 2: who's who -----
+function whoStep(id, s) {
+  let m = s.match, cast = m.cast, sel = null, hover = null, busy = "", picked = 0, sided = !!cast, timer, P = null, eye = null, sharp = null; const L = m.length, W = m.width, end = m.view !== "side", person = pid => s.players.find(p => p.id === pid);
+  leave(); page.innerHTML = `${stepper(2)}<div class="work who"><div id="vid"></div><div id="top"></div><aside class="side" id="help"></aside></div>`;
+  const here = () => P && cast && P.frame === cast.frame, bibOf = q => q.player ? !!person(q.player)?.bib : q.bib, left = () => cast.people.filter(q => !q.player && !q.nobody);
+  // the sharpest picture of this moment there is, or the video itself until it arrives
+  const still = () => { if (sharp?.frame !== cast.frame) { sharp = new Image(); sharp.frame = cast.frame; sharp.src = `/api/matches/${id}/still/${cast.frame}`; } return sharp.complete && sharp.naturalWidth ? sharp : P.v; };
+  P = new Player($("#vid"), m, s.fps, (x, f) => {
+    if (!here()) return; const u = m.w / 1280, pic = still();
+    if (eye?.on) eye.draw(x, cast.people.map((q, i) => ({ key: i, x: q.x, y: q.y, box: q.box, bib: bibOf(q), off: q.nobody, sel: i === sel, hover: i === hover, name: q.player ? person(q.player)?.name : i === sel ? "Who's this?" : "" })), pic);
+    else cast.people.forEach((q, i) => {
+      const [x1, y1, x2, y2] = q.box, on = i === sel, p = person(q.player), c = q.nobody ? "#7d8b90" : bibOf(q) ? "#4be04f" : "#e6ecf4", mid = (x1 + x2) / 2;
+      x.globalAlpha = q.nobody && !on ? .5 : 1; x.strokeStyle = on ? "#fff" : c; x.lineWidth = (on || i === hover ? 4 : 2) * u; x.beginPath(); x.ellipse(mid, y2, Math.max(10 * u, (x2 - x1) * .7), Math.max(4 * u, (x2 - x1) * .25), 0, 0, 7); x.stroke();
+      if (on || i === hover) x.strokeRect(x1 - 5 * u, y1 - 5 * u, x2 - x1 + 10 * u, y2 - y1 + 10 * u);
+      const T = p ? p.name : on ? "Who's this?" : q.nobody ? "" : "?"; if (T) { x.font = `600 ${13 * u}px Archivo,sans-serif`; const w = x.measureText(T).width + 10 * u; x.fillStyle = on && !p ? "#fff" : c; x.fillRect(mid - w / 2, y1 - 25 * u, w, 18 * u); x.fillStyle = bibOf(q) && !(on && !p) ? "#06210a" : "#10151c"; x.textAlign = "center"; x.fillText(T, mid, y1 - 11.5 * u); }
+      x.globalAlpha = 1;
+    });
+    const z = $("#crop"), q = cast.people[sel];      // a close-up of whoever's picked
+    if (z && q) { const [x1, y1, x2, y2] = q.box, h = Math.max(40, (y2 - y1) * 1.25), w = h * z.width / z.height, g = z.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, z.width, z.height); g.imageSmoothingQuality = "high"; const k = pic.naturalWidth ? pic.naturalWidth / m.w : 1; g.drawImage(pic, ((x1 + x2) / 2 - w / 2) * k, ((y1 + y2) / 2 - h / 2) * k, w * k, h * k, 0, 0, z.width, z.height); }
   });
-  $("#clear").onclick = () => { marks = {}; cur = order[0]; err = ""; draw(); };
-  $("#bib").onclick = () => { mode = mode === "bib" ? "mark" : "bib"; draw(); };
-  $$("[data-d]").forEach(b => b.onclick = () => save({ bibs_attack: b.dataset.d }));
-  $$("[data-t]").forEach(b => b.onclick = () => save({ [b.dataset.t]: P.frame }));
-  $("#go").onclick = tryTo(async () => { if (m.status === "ready" && !await ask("Start again?", "It goes back through the video from scratch. Names and moments in this match will be lost.", "Start again", true)) return; await api(`matches/${id}/analyse`, "POST"); route(); });
-  leave = () => P.end(); draw();
+  eye = new Bird(P, "namingEye", true); eye.changed = () => draw();
+  let was = null; const watch = () => { const h = here(); if (h !== was) { was = h; draw(); } };
+  timer = setInterval(watch, 200); leave = () => { clearInterval(timer); P.end(); };
+  const scan = tryTo(async frame => {
+    busy = frame == null ? "Looking for a moment where you can see everyone" : "Finding everyone"; P.v.pause(); draw();
+    try { cast = await api(`matches/${id}/scan`, "POST", frame == null ? {} : { frame }); sel = null; sided = false; next(); await keep(); } finally { busy = ""; draw(); }
+    P.seek(cast.frame); if (!cast.people.length) toast("Nobody found here. Try a different moment.");
+  });
+  // whichever half the bibs are standing in tells you which way they're attacking
+  let saving = Promise.resolve(); const keep = () => saving = saving.then(keepNow);
+  const keepNow = tryTo(async () => {
+    const b = { cast }, xs = side => cast.people.filter(q => !q.nobody && bibOf(q) === side).map(q => q.x), avg = a => a.reduce((t, v) => t + v, 0) / a.length;
+    if (!sided && xs(true).length && xs(false).length) { const gap = avg(xs(false)) - avg(xs(true)); if (Math.abs(gap) > 4) b.bibs_attack = gap > 0 ? "right" : "left"; }
+    if (b.bibs_attack) m.bibs_attack = b.bibs_attack; await api("matches/" + id, "PATCH", b);
+  });
+  const next = () => { const i = cast.people.map((q, i) => [q.box[3] - q.box[1], i, q]).filter(([, , q]) => !q.player && !q.nobody).sort((a, b) => b[0] - a[0])[0]; sel = i ? i[1] : null; };      // nearest the camera first, they're easiest to recognise
+  const give = (pid, nobody) => { const q = cast.people[sel]; if (!q) return; cast.people.forEach(o => { if (pid && o.player === pid) o.player = null; }); q.player = pid; q.nobody = !!nobody; next(); keep(); draw(); };
+  const pickup = i => { if (i == null || i < 0) return; sel = i; draw(); };
+  P.c.onpointermove = e => { if (!here()) return; hover = hit(P.at(e)); P.c.style.cursor = hover != null ? "pointer" : "crosshair"; $$("[data-dot]").forEach(d => d.classList.toggle("hot", +d.dataset.dot === hover)); };
+  const hit = ([x, y]) => { if (eye.on) return eye.hit([x, y]); const c = cast.people.map((q, i) => [Math.hypot((q.box[0] + q.box[2]) / 2 - x, (q.box[1] + q.box[3]) / 2 - y), i, q.box]).filter(([, , b]) => x > b[0] - 10 && x < b[2] + 10 && y > b[1] - 24 && y < b[3] + 10).sort((a, b) => a[0] - b[0])[0]; return c ? c[1] : null; };
+  P.c.onclick = tryTo(async e => {
+    if (!here()) return; const p = P.at(e), i = hit(p); if (i != null) return pickup(i); if (eye.on) { if (sel == null) toast("To add someone who was missed, switch to Camera and click their feet."); return; }
+    const q = await api(`matches/${id}/spot`, "POST", { x: p[0], y: p[1] }), near = cast.people.map(o => [Math.abs(o.box[3] - p[1]), o.box]).sort((a, b) => a[0] - b[0])[0]?.[1] || [0, 0, 24, 60], h = near[3] - near[1], w = near[2] - near[0];
+    cast.people.push({ box: [p[0] - w / 2, p[1] - h, p[0] + w / 2, p[1]].map(Math.round), ...q, bib: false, player: null, added: true }); sel = cast.people.length - 1; keep(); draw();
+  });
+  function draw() {
+    const map = cast && `<svg class="marks topdown" viewBox="${-L * .05} ${-L * .05} ${(end ? W : L) + L * .1} ${(end ? L : W) + L * .1}"><g transform="${end ? `matrix(0 -1 1 0 0 ${L})` : ""}">${pitchLines(L, W, m.goal_width)}</g>${cast.people.map((q, i) => { const [x, y] = end ? [q.y, L - q.x] : [q.x, q.y], p = person(q.player), b = bibOf(q); return `<g data-dot="${i}" class="${i === sel ? "sel" : ""}" tabindex="0" role="button" aria-label="${p ? esc(p.name) : "Not named yet"}" opacity="${q.nobody ? .35 : 1}"><circle cx="${x}" cy="${y}" r="${L * .03}" fill="${b ? "#4be04f" : "#e6ecf4"}"/><text x="${x}" y="${y + L * .011}" font-size="${L * .03}" fill="${b ? "#06210a" : "#10151c"}">${p ? initials(p.name) : q.nobody ? "" : "?"}</text>${p ? `<text x="${x}" y="${y + L * .062}" font-size="${L * .028}" fill="#fff">${esc(p.name)}</text>` : ""}</g>`; }).join("")}</svg>`;
+    const used = new Set(cast?.people.map(q => q.player).filter(Boolean)), q = cast?.people[sel], names = bib => { const ps = s.players.filter(p => !!p.bib === bib); return `<div><h3>${kit(bib)}${bib ? "Bibs" : "Non-bibs"}</h3>${ps.map(p => `<button data-p="${p.id}" class="${used.has(p.id) ? "used" : ""} ${q?.player === p.id ? "on" : ""}" ${q ? "" : "disabled"}>${esc(p.name)}</button>`).join("")}<form data-add="${+bib}"><input placeholder="Someone else" maxlength="40" list="regulars" aria-label="Add someone to ${bib ? "bibs" : "non-bibs"}"></form></div>`; };
+    const spare = cast ? s.players.filter(p => !used.has(p.id)) : [], done = cast && !left().length && used.size;
+    const pickBox = `<section class="panel"><h2>Who played?</h2><p class="soft small" style="margin:.4rem 0 .8rem">Pick the two teams first, then you can put names on people.</p><div class="row">${picked ? `<button class="main" id="draft">Use the teams you picked</button>` : ""}<a class="btn ${picked ? "" : "main"}" href="#/teams/${id}">Pick the teams</a></div></section>`;
+    $("#help").innerHTML = `${busy ? `<section class="panel"><h2>${busy}</h2><p class="soft small">This takes a few seconds.</p></section>` : !here() ? `<section class="panel"><h2>${cast ? "You've moved the video" : "Find a moment where you can see everyone"}</h2><p class="soft small" style="margin:.4rem 0 .8rem">Around kick-off is best. Tracking starts from the moment you use, so anything before it is skipped.</p><div class="row"><button class="main" id="use">Use this moment</button>${cast ? `<button id="back">Go back to the names</button>` : ""}<button class="plain" id="auto">Find one for me</button></div>${cast ? `<div class="stack" style="margin-top:1rem"><div class="row small"><button data-t="switch_frame">Teams swap ends here</button><span></span></div><div class="row small"><button data-t="end_frame">Game ends here</button><span></span></div></div>` : ""}</section>`
+      : !s.players.length ? pickBox : `<section class="panel whois">${q ? `<canvas id="crop" width="260" height="340"></canvas><div><h2>${q.player ? esc(person(q.player).name) : q.nobody ? "Not a player" : "Who's this?"}</h2><p class="soft small">${left().length ? `${left().length} left to name.` : "Everyone's named."} Click anyone in the video or on the pitch to change them.</p><button class="small" id="none">Not a player</button></div>` : `<div><h2>${done ? "Everyone's named" : "Click someone"}</h2><p class="soft small">${spare.length ? `${spare.map(p => esc(p.name)).join(", ")} ${spare.length === 1 ? "isn't" : "aren't"} in this shot. Click where they are if you can see them, or carry on and you'll be asked later.` : "Click anyone in the video or on the pitch to change them."}</p></div>`}</section>`}
+      ${s.players.length && here() && !busy ? `<section class="panel sides">${names(true)}${names(false)}</section>` : ""}
+      ${s.players.length && here() && !busy ? `<button class="main wide big" id="go" ${used.size ? "" : "disabled"}>${m.status === "ready" ? "Track it again" : "Start tracking"}${used.size && left().length ? ` with ${used.size} named` : ""}</button>` : ""}${m.message ? `<p class="bad small">${esc(m.message)}</p>` : ""}`;
+    $("#top").innerHTML = `${here() && !busy ? `${eye?.on ? "" : map}<div class="panel"><h3>Bibs are attacking</h3><div class="seg">${end ? `<button data-d="right">Away from camera</button><button data-d="left">Towards it</button>` : `<button data-d="left">Left</button><button data-d="right">Right</button>`}</div>
+        <p class="soft small">Swap ends part way, or filmed past the end? Move the video there to mark it.</p>
+        <button class="plain small" id="auto">Find a different moment</button><button class="plain small" id="pitch">Move the pitch lines</button></div>` : ""}`;
+    const on = (k, f) => { if ($(k)) $(k).onclick = f; };
+    on("#use", () => scan(P.frame)); on("#auto", () => scan()); on("#back", () => P.seek(cast.frame)); on("#none", () => give(null, true)); on("#pitch", () => { setup.step = id + "/1"; route(); });
+    on("#draft", tryTo(async () => { s = await api(`matches/${id}/lineup`, "POST"); draw(); }));
+    on("#go", tryTo(async () => { if (m.status === "ready" && !await ask("Track it again?", "It goes back through the video from scratch. Moments you've counted in this match will be lost.", "Track it again", true)) return; await keep(); await api(`matches/${id}/analyse`, "POST"); route(); }));
+    $$("[data-p]").forEach(b => b.onclick = () => give(+b.dataset.p)); $$("[data-dot]").forEach(d => { d.onclick = () => pickup(+d.dataset.dot); d.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); d.onclick(); } }; d.onpointerenter = () => hover = +d.dataset.dot; d.onpointerleave = () => hover = null; });
+    $$("[data-d]").forEach(b => { b.classList.toggle("on", m.bibs_attack === b.dataset.d); b.onclick = tryTo(async () => { sided = true; m.bibs_attack = b.dataset.d; await api("matches/" + id, "PATCH", { bibs_attack: b.dataset.d }); draw(); }); });
+    $$("[data-t]").forEach(b => { const v = m[b.dataset.t], el = b.nextElementSibling, set = tryTo(async v => { m[b.dataset.t] = v; await api("matches/" + id, "PATCH", { [b.dataset.t]: v }); draw(); }); el.innerHTML = v ? `${clock(v, s.fps)} <button class="plain">Remove</button>` : ""; if ($("button", el)) $("button", el).onclick = () => set(null); b.onclick = () => set(P.frame); });
+    $$("[data-add]").forEach(f => f.onsubmit = tryTo(async e => { e.preventDefault(); const name = $("input", f).value, d = await api(`matches/${id}/players`, "POST", { name, bib: f.dataset.add === "1" }), added = d.players.find(p => !person(p.id)); s.players = d.players; if (sel != null && added) give(added.id); else draw(); }));
+  }
+  api("lineup").then(d => { picked = Object.keys(d.slots).length; if (!s.players.length) draw(); }).catch(() => {});
+  draw(); if (cast) P.seek(cast.frame); else scan();
 }
 
 // ---------- review ----------
@@ -385,39 +559,45 @@ async function review(id) {
   const map = $(".map"), end = m.view !== "side", k = 30, pad = 60, L = m.length, W = m.width, scale = 1100 / L, mw = (end ? W : L) * scale + 2 * pad, mh = (end ? L : W) * scale + 2 * pad; map.width = mw; map.height = mh; if (end) $(".work").classList.add("tall"); const g = map.getContext("2d");
   const lines = new Image(); lines.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${mw}" height="${mh}" viewBox="${-pad / scale} ${-pad / scale} ${mw / scale} ${mh / scale}"><g transform="${end ? `matrix(0 -1 1 0 0 ${L})` : ""}">${pitchLines(L, W, m.goal_width)}</g></svg>`);
 
-  const P = new Player($("#vid"), m, s.fps, (x, f) => {
-    const S = sample(f), u = m.w / 1280, now = s.events.find(e => e.id === open);
+  let P = null, eye = null; P = new Player($("#vid"), m, s.fps, (x, f) => {
+    if (!P) return; const S = sample(f), u = m.w / 1280, now = s.events.find(e => e.id === open);
     g.clearRect(0, 0, map.width, map.height); if (lines.complete) g.drawImage(lines, 0, 0);
     const M = (a, b) => end ? [pad + b * scale, pad + (L - a) * scale] : [pad + a * scale, pad + b * scale];
     if (now?.type === "shot" && now.x != null) { g.strokeStyle = "#fff"; g.lineWidth = 3; g.setLineDash([8, 7]); g.beginPath(); g.moveTo(...M(now.x, now.y)); g.lineTo(...M(now.goal_x ?? L, W / 2)); g.stroke(); g.setLineDash([]); g.beginPath(); g.arc(...M(now.x, now.y), 9, 0, 7); g.stroke(); }
-    if (!S) return;
+    if (!S) { if (eye?.on) eye.draw(x, [], null); return; }
+    if (eye?.on) eye.draw(x, S[1].map(q => { const ls = s.labels[q[0]], pid = labelAt(ls, f), hot = focus.includes(q[0]); return { key: q[0], x: q[5], y: q[6], box: q.slice(1, 5), bib: s.bibs[q[0]], sel: hot, name: person(pid)?.name || (hot ? "Who?" : "?"), gone: pid == null && ls?.length && !hot }; }).filter(q => !q.gone), P.v, S[2]);
     for (const [t, x1, y1, x2, y2, X, Y] of S[1]) {
       const bib = s.bibs[t], p = person(labelAt(s.labels[t], f)), hot = focus.includes(t), none = labelAt(s.labels[t], f) == null && (s.labels[t] || []).length;
       if (none && !hot) continue;
-      x.strokeStyle = hot ? "#fff" : bib ? "#4be04f" : "#e6ecf4"; x.lineWidth = (hot ? 4 : 2) * u; x.beginPath(); x.ellipse((x1 + x2) / 2, y2, (x2 - x1) * .7, (x2 - x1) * .25, 0, 0, 7); x.stroke();
+      if (!eye?.on) { x.strokeStyle = hot ? "#fff" : bib ? "#4be04f" : "#e6ecf4"; x.lineWidth = (hot ? 4 : 2) * u; x.beginPath(); x.ellipse((x1 + x2) / 2, y2, (x2 - x1) * .7, (x2 - x1) * .25, 0, 0, 7); x.stroke();
       if (hot) x.strokeRect(x1 - 4 * u, y1 - 4 * u, x2 - x1 + 8 * u, y2 - y1 + 8 * u);
-      const T = p ? p.name : hot ? "Who?" : "?"; x.font = `600 ${13 * u}px Archivo,sans-serif`; const w = x.measureText(T).width + 8 * u; x.fillStyle = bib ? "#4be04f" : "#e6ecf4"; x.fillRect((x1 + x2) / 2 - w / 2, y1 - 22 * u, w, 17 * u); x.fillStyle = bib ? "#06210a" : "#10151c"; x.textAlign = "center"; x.fillText(T, (x1 + x2) / 2, y1 - 9 * u);
+      const T = p ? p.name : hot ? "Who?" : "?"; x.font = `600 ${13 * u}px Archivo,sans-serif`; const w = x.measureText(T).width + 8 * u; x.fillStyle = bib ? "#4be04f" : "#e6ecf4"; x.fillRect((x1 + x2) / 2 - w / 2, y1 - 22 * u, w, 17 * u); x.fillStyle = bib ? "#06210a" : "#10151c"; x.textAlign = "center"; x.fillText(T, (x1 + x2) / 2, y1 - 9 * u); }
       const [a, b] = M(X, Y); g.beginPath(); g.arc(a, b, k, 0, 7); g.fillStyle = bib ? "#4be04f" : "#e6ecf4"; g.fill(); if (hot) { g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); }
       g.fillStyle = bib ? "#06210a" : "#10151c"; g.font = `600 30px Archivo,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(p ? p.number : "?", a, b + 1); if (p) { g.font = `26px Archivo,sans-serif`; g.fillStyle = "#fff"; g.fillText(p.name, a, b + k + 18); }
     }
     if (S[2]) { g.beginPath(); g.arc(...M(...S[2]), 12, 0, 7); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#e6ecf4"; g.lineWidth = 2; g.stroke(); }
   });
+  eye = new Bird(P, "reviewEye", false);
   const set = d => { s = d; draw(); }, go = f => tryTo(async (...a) => set(await f(...a)));
   const closePick = () => { pick?.remove(); pick = null; };
   const nameIt = go(async (track, frame, player_id) => { closePick(); return api(`matches/${id}/name`, "POST", { track, frame, player_id }); });
 
   // click a player in the video to say who they are
   P.c.onclick = e => {
-    closePick(); const [cx, cy] = P.at(e), f = P.frame, S = sample(f); if (!S) return;
-    const hit = S[1].filter(q => cx > q[1] - 12 && cx < q[3] + 12 && cy > q[2] - 12 && cy < q[4] + 12).sort((a, b) => Math.abs((a[1] + a[3]) / 2 - cx) - Math.abs((b[1] + b[3]) / 2 - cx))[0]; if (!hit) return;
-    P.v.pause(); focus = [hit[0]]; const side = s.players.filter(p => !!p.bib === s.bibs[hit[0]]);
+    const [cx, cy] = P.at(e), S = sample(P.frame); closePick(); if (!S) return;
+    const hit = eye.on ? S[1].find(q => q[0] === eye.hit([cx, cy])) : S[1].filter(q => cx > q[1] - 12 && cx < q[3] + 12 && cy > q[2] - 12 && cy < q[4] + 12).sort((a, b) => Math.abs((a[1] + a[3]) / 2 - cx) - Math.abs((b[1] + b[3]) / 2 - cx))[0]; if (hit) whoIs(hit, e);
+  };
+  const whoIs = (hit, e) => {
+    const f = P.frame; closePick(); P.v.pause(); focus = [hit[0]]; const side = s.players.filter(p => !!p.bib === s.bibs[hit[0]]);
     if (!s.players.length) { toast("Add everyone's names on the right first."); tab = "people"; draw(); return; }
-    pick = document.createElement("div"); pick.className = "pick"; const r = P.c.getBoundingClientRect(), left = Math.min(e.clientX - r.left + 14, r.width - 230), h = 60 + s.players.length * 36;
+    pick = document.createElement("div"); pick.className = "pick"; const r = P.c.getBoundingClientRect(), left = Math.max(6, Math.min(e.clientX - r.left + 14, r.width - 230)), h = 60 + s.players.length * 36;
     pick.innerHTML = `<p class="small soft" style="padding:0 .4rem">From here on, this is</p>` + [...side, ...s.players.filter(p => !side.includes(p))].map(p => `<button data-p="${p.id}">${chip(p)}${esc(p.name)}</button>`).join("") + `<button data-p="">Not a player</button>`;
     pick.style.cssText = `left:${left}px;top:${Math.max(6, Math.min(e.clientY - r.top, r.height - h))}px`; $("#vid").style.position = "relative"; $("#vid").append(pick);
     $$("button", pick).forEach(b => b.onclick = () => nameIt(hit[0], f, b.dataset.p ? +b.dataset.p : null)); $("button", pick).focus();
   };
-  map.onclick = go(async e => { const ev = s.events.find(x => x.id === open); if (ev?.type !== "shot") return s; const r = map.getBoundingClientRect(), z = map.width / r.width; const u = ((e.clientX - r.left) * z - pad) / scale, v = ((e.clientY - r.top) * z - pad) / scale, [x, y] = end ? [L - v, u] : [u, v]; return api("events/" + ev.id, "PATCH", { x: Math.max(0, Math.min(L, x)), y: Math.max(0, Math.min(W, y)) }); });
+  const mapDot = e => { const r = map.getBoundingClientRect(), z = map.width / r.width, u = (e.clientX - r.left) * z, v = (e.clientY - r.top) * z, S = sample(P.frame); return S?.[1].map(q => [Math.hypot(...(end ? [pad + q[6] * scale - u, pad + (L - q[5]) * scale - v] : [pad + q[5] * scale - u, pad + q[6] * scale - v])), q]).filter(q => q[0] < k + 6).sort((a, b) => a[0] - b[0])[0]?.[1]; };
+  map.onpointermove = e => map.style.cursor = mapDot(e) ? "pointer" : "";
+  map.onclick = go(async e => { const on = tab === "people" && mapDot(e); if (on) { whoIs(on, e); return s; } const ev = s.events.find(x => x.id === open); if (ev?.type !== "shot") return s; const r = map.getBoundingClientRect(), z = map.width / r.width; const u = ((e.clientX - r.left) * z - pad) / scale, v = ((e.clientY - r.top) * z - pad) / scale, [x, y] = end ? [L - v, u] : [u, v]; return api("events/" + ev.id, "PATCH", { x: Math.max(0, Math.min(L, x)), y: Math.max(0, Math.min(W, y)) }); });
 
   // ----- who's who -----
   let asked = null;
@@ -507,9 +687,9 @@ async function route() {
   const p = location.hash.slice(2).split("/");
   if ($("#ask").open) $("#ask").close(); page.innerHTML = ""; page.scrollTop = 0;
   try {
-    if (p[0] === "new") add();
+    if (p[0] === "new") await add(p[1] && +p[1]);
     else if (p[0] === "players") await players();
-    else if (p[0] === "teams") await teams();
+    else if (p[0] === "teams") await teams(p[1]);
     else if (p[0] === "p") await player(decodeURIComponent(p[1]));
     else if (p[0] === "m") await ({ setup, review, page: matchPage }[p[2]] || matchPage)(+p[1]);
     else await home();

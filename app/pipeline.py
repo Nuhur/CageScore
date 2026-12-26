@@ -8,8 +8,9 @@ import traceback
 
 import cv2
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
-from . import config, db, detect, events, teams
+from . import cast, config, db, detect, events, teams
 from .pitch import Pitch
 from .tracker import BallTracker, Tracker
 
@@ -33,6 +34,19 @@ def frame_at(mid, n):
     ok, f = cap.read()
     cap.release()
     return f if ok else None
+
+
+def still(mid, n):
+    """One frame as sharp as it was filmed, so faces far away are easier to make out."""
+    sharp = folder(mid) / "original"
+    if sharp.exists():
+        cap = cv2.VideoCapture(str(sharp))
+        cap.set(cv2.CAP_PROP_POS_MSEC, n * 1000 / config.FPS)
+        ok, f = cap.read()
+        cap.release()
+        if ok:
+            return f
+    return frame_at(mid, n)
 
 
 def convert(mid):
@@ -165,7 +179,12 @@ def looks(cap, start, end, around):
 def analyse(mid):
     m = db.one("select * from matches where id=?", mid)
     pitch = Pitch(json.loads(m["corners"]), m["length"], m["width"], m["goal_width"], m["view"])
-    lab = json.loads(m["bib_lab"])
+    lab = json.loads(m["bib_lab"]) if m["bib_lab"] else None
+    m["corners"], m["cast"] = json.loads(m["corners"]), cast.read(m)
+    if m["cast"]:                       # you named everyone at this moment, so that's where it starts
+        lab = cast.learn(m)
+        db.update("matches", mid, bib_lab=lab, start_frame=m["cast"]["frame"])
+        m["start_frame"] = m["cast"]["frame"]
     db.update("matches", mid, message="Loading the player finder")
     if m["detector"] == "demo":
         det = detect.SavedDetector(folder(mid) / "detections.npz")
@@ -229,10 +248,20 @@ def analyse(mid):
         "fuzz": [round(float(v), 2) for v in pitch.noise([[x, pitch.width / 2] for x in range(int(pitch.length) + 2)]).max(1)],
         "close": [[round(t * config.FPS), a, b] for t, a, b in trk.close_calls],
     }
+    named = []
+    if m["cast"]:
+        side = {p["id"]: bool(p["bib"]) for p in db.rows("select id, bib from players where match_id=?", mid)}
+        named = [(t, f, p) for t, f, p in cast.tie(data["samples"], m["cast"]["people"]) if p is None or p in side]
+        for t, _, p in named:
+            if p is not None:
+                tracks[t]["bib"] = side[p]          # you said which team they're on, so no need to guess
     (folder(mid) / "tracks.json").write_text(json.dumps(data, separators=(",", ":")))
     _cache.pop(mid, None)
     for t in ("names", "checked", "events", "stints"):
         db.run(f"delete from {t} where match_id=?", mid)
+    if m["cast"]:
+        for t, f, p in named:
+            db.insert("names", match_id=mid, track=t, frame=f, player_id=p)
     find_events(mid)
     db.update("matches", mid, status="ready", progress=1, message="")
 
@@ -269,20 +298,19 @@ def find_events(mid):
 
 def load_demo(mid):
     """The fake match knows who everyone is, so it does the setup clicks itself."""
-    import math
-    from . import main
     t = json.loads((config.ROOT / "demo" / "truth.json").read_text())
     convert(mid)
-    db.update("matches", mid, bib_lab=teams.patch_lab(frame_at(mid, 0), *t["bib_click"], 2), status="analysing")
-    analyse(mid)
     n = len(t["names"])
     ids = [db.insert("players", match_id=mid, name=name, number=i + 1, bib=int(i < n // 2))
            for i, name in enumerate(t["names"])]
-    f, dots, _ = load(mid)["samples"][15]
-    for q in dots:
-        side = range(n // 2) if load(mid)["tracks"][q[0]]["bib"] else range(n // 2, n)
-        i = min(side, key=lambda i: math.dist(t["positions"][f][i], q[5:7]))
-        main.name_track(mid, {"track": q[0], "frame": f, "player_id": ids[i]})
+    m = db.one("select * from matches where id=?", mid)
+    m["corners"] = json.loads(m["corners"])
+    c = max((cast.scan(m, f) for f in range(0, 24, 4)), key=lambda c: len(c["people"]))
+    gap = np.linalg.norm(np.array([[p["x"], p["y"]] for p in c["people"]])[:, None] - np.array(t["positions"][c["frame"]])[None], axis=2)
+    for i, j in zip(*linear_sum_assignment(gap)):
+        c["people"][i]["player"] = ids[j]
+    db.update("matches", mid, cast=c, status="analysing")
+    analyse(mid)
 
 
 def worker():

@@ -3,16 +3,16 @@ import json
 import math
 import shutil
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, identity, keepers, pipeline, ratings, squad, talk, teams, xg
+from . import cast, config, db, identity, keepers, pipeline, ratings, squad, talk, xg
 from .events import direction
-from .pitch import Pitch
+from .pitch import Pitch, odd_one
 from .version import NAME, VERSION
 
 STATIC = Path(__file__).parent / "static"
@@ -45,6 +45,7 @@ def match(mid):
         raise HTTPException(404, "That match doesn't exist.")
     m["corners"] = json.loads(m["corners"]) if m["corners"] else None
     m["bib_lab"] = json.loads(m["bib_lab"]) if m["bib_lab"] else None
+    m["cast"] = cast.read(m)
     return m
 
 
@@ -68,6 +69,11 @@ def state(mid):
             out["outline"] = outline(m)
         except ValueError:
             pass
+    if not m["corners"] and m["h"]:            # same camera spot as last time? then the marks are nearly right already
+        last = db.one("select corners from matches where id!=? and corners is not null and detector!='demo' and view=? and length=? and width=? "
+                      "and goal_width=? and w=? and h=? order by played desc, id desc limit 1", mid, *(m[k] for k in ("view", "length", "width", "goal_width", "w", "h")))
+        if last:
+            out["last_marks"] = json.loads(last["corners"])
     d = pipeline.load(mid)
     if not d:
         return out
@@ -141,10 +147,12 @@ def season():
 
 @app.get("/api/matches")
 def matches():
-    ms = db.rows("select id,name,played,status,progress,message,summary from matches order by played desc, id desc")
+    ms = db.rows("select id,name,played,kickoff,place,view,length,width,goal_width,detector,status,progress,message,summary,slots from matches order by played desc, id desc")
     table = {}
     for m in ms:
-        kept = m.pop("summary")
+        kept, slots = m.pop("summary"), m.pop("slots")
+        if m["status"] == "planned":
+            m.update(clean_slots(slots))
         if m["status"] != "ready":
             continue
         if not kept:
@@ -169,14 +177,43 @@ def matches():
     return {"matches": ms, "season": table}
 
 
-@app.post("/api/matches")
-def new_match(b: dict = Body(...)):
+OURS = {"view": "corner", "length": 44.4, "width": 27.0, "goal_width": 3.7}
+
+
+def sizes(b):
     try:
         L, W, G = float(b["length"]), float(b["width"]), float(b["goal_width"])
     except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "Enter the pitch length, width and goal width in metres.")
     if not (10 <= L <= 130 and 8 <= W <= 100 and 1 <= G < W):
         raise HTTPException(400, "Those pitch sizes don't look right. Use metres.")
+    return L, W, G
+
+
+def when(text):
+    """A date and time from this PC's clock, like 2026-12-27T20:00"""
+    try:
+        return datetime.fromisoformat(str(text)).replace(tzinfo=None).isoformat(timespec="minutes")
+    except ValueError:
+        raise HTTPException(400, "Pick a date and a kick-off time.")
+
+
+@app.post("/api/games")
+def plan_game(b: dict = Body(...)):
+    """A game you haven't played yet. Its teams wait here until the video turns up."""
+    k = when(b.get("kickoff"))
+    size = db.one("select view, length, width, goal_width, place from matches where detector!='demo' order by id desc limit 1") or OURS
+    mid = db.insert("matches", **{**size, "place": (b.get("place") or "").strip()[:80] or None}, name=(b.get("name") or "").strip()[:80] or f"{datetime.fromisoformat(k):%A}'s game", played=k[:10], kickoff=k, status="planned")
+    draft = get_lineup()
+    if b.get("teams", True) and draft["slots"]:
+        set_lineup(draft, mid)
+        db.run("delete from lineup")
+    return {"id": mid}
+
+
+@app.post("/api/matches")
+def new_match(b: dict = Body(...)):
+    L, W, G = sizes(b)
     return {"id": db.insert("matches", name=(b.get("name") or "Match").strip()[:80],
                             played=b.get("played") or str(date.today()), length=L, width=W, goal_width=G,
                             view=b["view"] if b.get("view") in ("side", "corner") else "end")}
@@ -184,7 +221,7 @@ def new_match(b: dict = Body(...)):
 
 @app.put("/api/matches/{mid}/video")
 async def upload(mid: int, request: Request):
-    if match(mid)["status"] not in ("new", "failed"):
+    if match(mid)["status"] not in ("new", "failed", "planned"):
         raise HTTPException(409, "This match already has a video.")
     path = pipeline.folder(mid) / "upload"
     with open(path, "wb") as f:
@@ -217,32 +254,32 @@ def delete_match(mid: int):
     return {"ok": True}
 
 
-@app.post("/api/matches/{mid}/bib-colour")
-def bib_colour(mid: int, b: dict = Body(...)):
-    img = pipeline.frame_at(mid, int(b["frame"]))
-    if img is None:
-        raise HTTPException(400, "Couldn't read that frame. Move the video a little and try again.")
-    lab = teams.patch_lab(img, b["x"], b["y"])
-    db.update("matches", mid, bib_lab=lab)
-    import cv2
-    import numpy as np
-    c = cv2.cvtColor(np.uint8([[lab]]), cv2.COLOR_LAB2RGB)[0, 0]
-    return {"bib_lab": lab, "rgb": [int(v) for v in c]}
-
-
 @app.patch("/api/matches/{mid}")
 def edit_match(mid: int, b: dict = Body(...)):
     m = match(mid)
     allowed = {"name", "played", "corners", "bibs_attack", "switch_frame", "start_frame", "end_frame",
-               "length", "width", "goal_width"}
+               "length", "width", "goal_width", "view", "kickoff", "filmed", "cast", "place"}
     b = {k: v for k, v in b.items() if k in allowed}
+    for k in ("kickoff", "filmed"):
+        if b.get(k):
+            b[k] = when(b[k])
+    if b.get("kickoff"):
+        b["played"] = b["kickoff"][:10]
+        if m["kickoff"] and m["name"] == f"{datetime.fromisoformat(m['kickoff']):%A}'s game":
+            b.setdefault("name", f"{datetime.fromisoformat(b['kickoff']):%A}'s game")
+    if {"length", "width", "goal_width", "view"} & b.keys():
+        sizes({**m, **b})
+        if m["corners"]:
+            raise HTTPException(400, "The pitch is already marked for this match.")
     if b.get("corners"):
+        shape, why = (m["length"], m["width"], m["goal_width"], m["view"]), None
         try:
-            pitch = Pitch(b["corners"], m["length"], m["width"], m["goal_width"], m["view"])
+            if Pitch(b["corners"], *shape).error > 40 * (m["h"] or 1080) / 1080:
+                why = "One of the dots looks out of place."
         except ValueError as e:
-            raise HTTPException(400, str(e))
-        if pitch.error > 40 * (m["h"] or 1080) / 1080:
-            raise HTTPException(400, "One of the points looks out of place. Check each one is where the diagram says.")
+            why = str(e)
+        if why:
+            return JSONResponse({"detail": why, "odd": odd_one(b["corners"], *shape) if len(b["corners"]) > 4 else None}, 400)
     db.update("matches", mid, **b)
     if m["status"] == "ready" and {"bibs_attack", "switch_frame"} & b.keys():
         pipeline.find_events(mid)
@@ -252,13 +289,62 @@ def edit_match(mid: int, b: dict = Body(...)):
 @app.post("/api/matches/{mid}/analyse")
 def analyse(mid: int):
     m = match(mid)
-    if not m["corners"] or not m["bib_lab"]:
-        raise HTTPException(400, "Mark the pitch and click a bib first.")
+    if not m["corners"]:
+        raise HTTPException(400, "Mark the pitch first.")
+    if not m["bib_lab"] and not any(p.get("player") for p in (m["cast"] or {}).get("people", [])):
+        raise HTTPException(400, "Name the players first.")
     if m["status"] in ("converting", "analysing"):
         raise HTTPException(409, "Already running.")
     db.update("matches", mid, status="analysing", progress=0, message="Waiting to start")
     pipeline.jobs.put(("analyse", mid))
     return {"ok": True}
+
+
+@app.get("/api/matches/{mid}/still/{frame}")
+def get_still(mid: int, frame: int):
+    import cv2
+    match(mid)
+    img = pipeline.still(mid, frame)
+    if img is None:
+        raise HTTPException(404, "Couldn't read that moment.")
+    return Response(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(), media_type="image/jpeg")
+
+
+@app.post("/api/matches/{mid}/outline")
+def try_outline(mid: int, b: dict = Body(...)):
+    """Draws the pitch for some marks without keeping them."""
+    try:
+        return outline({**match(mid), "corners": b["corners"]})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/matches/{mid}/spot")
+def spot(mid: int, b: dict = Body(...)):
+    """Where on the pitch a click in the video is."""
+    m = match(mid)
+    pitch = Pitch(m["corners"], m["length"], m["width"], m["goal_width"], m["view"])
+    p = pitch.to_metres([[float(b["x"]), float(b["y"])]])
+    if not pitch.inside(p)[0]:
+        raise HTTPException(400, "That's off the pitch. Click their feet.")
+    return {"x": round(float(p[0][0]), 2), "y": round(float(p[0][1]), 2)}
+
+
+@app.post("/api/matches/{mid}/scan")
+def scan(mid: int, b: dict = Body({})):
+    """Find everyone on one frame, or find a good frame first if none is given."""
+    m = match(mid)
+    if not m["corners"] or not m["frames"]:
+        raise HTTPException(400, "Mark the pitch first.")
+    around = None
+    if m["kickoff"] and m["filmed"]:
+        around = (datetime.fromisoformat(m["kickoff"]) - datetime.fromisoformat(m["filmed"])).total_seconds()
+        around = around if 0 <= around < m["frames"] / config.FPS else None
+    n = db.one("select count(*) n from players where match_id=?", mid)["n"]
+    try:
+        return cast.scan(m, b.get("frame"), around, n or 14)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/matches/{mid}/tracks/{part}")
@@ -526,20 +612,36 @@ def get_photo(rid: int):
 
 
 # ---------- teams ----------
+def clean_slots(text):
+    """A match keeps its own teams. Anyone deleted from the squad since then drops out."""
+    d, here = json.loads(text) if text else {}, {r["id"] for r in db.rows("select id from regulars")}
+    return {"slots": {k: v for k, v in d.get("slots", {}).items() if v in here},
+            "shapes": {"b": squad.SHAPES[0], "n": squad.SHAPES[0], **d.get("shapes", {})}}
+
+
 @app.get("/api/lineup")
-def get_lineup():
+def get_lineup(game: int | None = None):
+    """The teams for one match, or the ones being put together for a game with no date yet."""
+    if game is not None:
+        return clean_slots(match(game)["slots"])
     return {"slots": {r["slot"]: r["player"] for r in db.rows("select slot, player from lineup")},
             "shapes": {"b": squad.SHAPES[0], "n": squad.SHAPES[0], **{r["side"]: r["shape"] for r in db.rows("select * from shapes")}}}
 
 
 @app.put("/api/lineup")
-def set_lineup(b: dict = Body(...)):
+def set_lineup(b: dict = Body(...), game: int | None = None):
     slots, shapes = b.get("slots") or {}, b.get("shapes") or {}
-    here = {r["id"] for r in db.rows("select id from regulars")}
+    here = {r["id"]: r["name"] for r in db.rows("select id, name from regulars")}
     if any(k not in squad.SLOTS or v not in here for k, v in slots.items()) or len(set(slots.values())) != len(slots):
         raise HTTPException(400, "Someone's in two places. Try that again.")
     if any(k not in ("b", "n") or v not in squad.SHAPES for k, v in shapes.items()):
         raise HTTPException(400, "Pick one of the formations.")
+    if game is not None:
+        if match(game)["status"] in ("analysing", "ready"):
+            raise HTTPException(409, "This match has been tracked. Change its players on the Review page.")
+        db.update("matches", game, slots={"slots": slots, "shapes": shapes})
+        follow(game, slots, here)
+        return get_lineup(game)
     db.run("delete from lineup")
     for k, v in slots.items():
         db.insert("lineup", slot=k, player=v)
@@ -548,16 +650,33 @@ def set_lineup(b: dict = Body(...)):
     return get_lineup()
 
 
+def follow(mid, slots, squad_names):
+    """Keep the match's players the same as its teams. Anyone typed in by hand stays."""
+    want = {squad_names[v].lower(): (squad_names[v], int(k[0] == "b"), i + 1) for i, (k, v) in enumerate(sorted(slots.items()))}
+    regulars = {n.lower() for n in squad_names.values()}
+    for p in db.rows("select * from players where match_id=?", mid):
+        new = want.pop(p["name"].strip().lower(), None)
+        if new:
+            db.update("players", p["id"], bib=new[1], number=new[2])
+        elif p["name"].strip().lower() in regulars:
+            db.run("delete from players where id=?", p["id"])
+    for name, bib, number in want.values():
+        db.insert("players", match_id=mid, name=name, bib=bib, number=number)
+
+
 @app.post("/api/matches/{mid}/lineup")
 def use_lineup(mid: int):
-    match(mid)
-    picked = db.rows("select slot, name from lineup join regulars on regulars.id=player order by slot")
-    if not picked:
+    """Teams were picked but never saved as a game, so give them to this match."""
+    draft = get_lineup()
+    if not draft["slots"]:
         raise HTTPException(400, "Pick the teams on the Teams page first.")
     if db.one("select id from players where match_id=? limit 1", mid):
         raise HTTPException(400, "This match already has players.")
-    for i, r in enumerate(picked):
-        db.insert("players", match_id=mid, name=r["name"], bib=int(r["slot"][0] == "b"), number=i + 1)
+    m = match(mid)
+    if m["status"] == "ready":
+        follow(mid, draft["slots"], {r["id"]: r["name"] for r in db.rows("select id, name from regulars")})
+    else:
+        set_lineup(draft, mid)
     return state(mid)
 
 
