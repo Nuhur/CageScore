@@ -52,6 +52,7 @@ $("#railadd").innerHTML = icon("plus") + "<span>Add a match</span>";
 // updates: the desktop window finds them, this shows them
 function updates() {
   api("version").then(v => $("#ver").innerHTML = `Version ${v.version}${desktop ? ` <button class="plain small" id="check" style="min-height:0;padding:0 .3rem">Check for updates</button>` : ""}`).then(() => { if ($("#check")) $("#check").onclick = () => desktop.check(true); });
+  desktop?.onZoom?.(n => toast(`Size ${n}%`));
   desktop?.onUpdate(u => {
     const box = $("#update");
     if (u.state === "downloading") box.innerHTML = `<b>Getting version ${esc(u.version)}</b><div class="pbar"><i style="width:${u.percent || 0}%"></i></div>`;
@@ -91,10 +92,10 @@ async function home() {
 // ---------- players ----------
 const trend = p => `<div class="trend">${p.history.slice().reverse().slice(-14).map(g => `<a href="#/m/${g.match}/page" title="${esc(g.name)}"><b style="color:var(--ink)">${g.rating.toFixed(1)}</b><i style="height:${Math.max(4, (g.rating - 3) / 7 * 100)}%;background:${rateColour(g.rating)}"></i>${niceDate(g.played).replace(/^\w+,? /, "")}</a>`).join("")}</div>`;
 const POS = [["ATT", "Attackers"], ["MID", "Midfielders"], ["DEF", "Defenders"], [null, "No position yet"]];
-const tier = o => o >= 80 ? "gold" : o >= 68 ? "green" : "plain";
+const metal = n => n >= 80 ? "gold" : n >= 70 ? "silver" : "bronze";
 function playerCard(p) {
   const c = p.card, pic = PHOTO[p.name.toLowerCase()];
-  return `<a class="pcard ${tier(c.overall)}" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="ov"><b>${c.overall}</b>${p.position || ""}</span>${c.form ? `<em class="${c.form === "On fire" ? "hot" : "cold"}">${c.form}</em>` : ""}
+  return `<a class="pcard ${metal(c.overall)}" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="ov"><b>${c.overall}</b>${p.position || ""}</span>${c.form ? `<em class="${c.form === "On fire" ? "hot" : "cold"}">${c.form}</em>` : ""}
     <span class="shot">${pic ? `<img src="${pic}" alt="">` : initials(p.name)}</span><strong>${esc(p.name)}</strong>
     <span class="gm">${p.games ? `${p.games} ${p.games === 1 ? "game" : "games"}` : "No games yet"}</span></a>`;
 }
@@ -118,13 +119,17 @@ async function player(n) {
   const everyone = await squad(), p = everyone.find(x => x.name.toLowerCase() === n), season = everyone.filter(x => x.games);
   nav(null, null, p ? p.name : "Player");
   if (!p) throw new Error("That player isn't here any more.");
-  const edit = p.id ? `<details class="panel"><summary>Edit ${esc(p.name)}</summary><div class="two" style="margin-top:.8rem"><label>Name<input id="pname" value="${esc(p.name)}" maxlength="40"></label><label>Position<select id="ppos">${POS.map(([k, t]) => `<option value="${k || ""}" ${k === (p.position || null) ? "selected" : ""}>${k ? t.slice(0, -1) : t}</option>`).join("")}</select></label></div>
+  const edit = p.id ? `<details class="panel" ${player.open === p.id ? "open" : ""}><summary>Edit ${esc(p.name)}</summary><div class="two" style="margin-top:.8rem"><label>Name<input id="pname" value="${esc(p.name)}" maxlength="40"></label><label>Position<select id="ppos">${POS.map(([k, t]) => `<option value="${k || ""}" ${k === (p.position || null) ? "selected" : ""}>${k ? t.slice(0, -1) : t}</option>`).join("")}</select></label></div>
+    <div style="margin-top:.9rem"><span class="soft small">Card rating</span><div class="row" style="margin-top:.3rem"><div class="seg"><button data-hand="0" class="${p.manual == null ? "on" : ""}" aria-pressed="${p.manual == null}">From matches</button><button data-hand="1" class="${p.manual == null ? "" : "on"}" aria-pressed="${p.manual != null}">Set by hand</button></div>${p.manual == null ? `<span class="soft small">Goes up and down with how they play.</span>` : `<input id="phand" type="number" min="1" max="99" value="${p.manual}" style="width:84px" aria-label="Rating for ${esc(p.name)}"><span class="soft small">Stays put until you change it. Matches would make it ${p.earned}.</span>`}</div></div>
     <div class="row" style="margin-top:.9rem"><label class="btn" style="color:var(--ink)">${p.photo ? "Change photo" : "Add a photo"}<input type="file" id="pphoto" accept="image/*" hidden></label>${p.photo ? `<button class="plain" id="nophoto">Remove photo</button>` : ""}<button class="plain bad" id="gone" style="margin-left:auto">Remove from players</button></div></details>` : `<section class="panel row between"><span class="soft">Not in your players list yet.</span><button id="join">Add ${esc(p.name)}</button></section>`;
   const editing = () => {
     const at = "/" + p.id, back = tryTo(async (...a) => { await squad(...a); await player(n); });
     if ($("#join")) $("#join").onclick = () => back("", "POST", { text: p.name });
     if (!p.id) return;
     $("#pname").onchange = tryTo(async e => { await squad(at, "PATCH", { name: e.target.value }); const now = (await squad()).find(x => x.id === p.id); location.replace("#/p/" + encodeURIComponent(now.name.toLowerCase())); if (now.name.toLowerCase() === n) await player(n); });
+    $("#ppos").closest("details").ontoggle = e => player.open = e.target.open ? p.id : null;      // stays open while you change things
+    $$("[data-hand]").forEach(b => b.onclick = () => back(at, "PATCH", { manual: b.dataset.hand === "1" ? p.manual ?? p.earned : null }));
+    if ($("#phand")) $("#phand").onchange = e => back(at, "PATCH", { manual: Math.round(+e.target.value) || 0 });
     $("#ppos").onchange = e => back(at, "PATCH", { position: e.target.value });
     $("#pphoto").onchange = tryTo(async e => { const f = e.target.files[0]; if (!f) return; const r = await fetch(`/api/squad/${p.id}/photo`, { method: "PUT", body: await square(f) }); if (!r.ok) throw new Error("That picture couldn't be saved."); await player(n); });
     if ($("#nophoto")) $("#nophoto").onclick = () => back(at + "/photo", "DELETE");
@@ -133,9 +138,9 @@ async function player(n) {
   if (!p.games) { page.innerHTML = `<div class="pp"><div class="solo">${playerCard(p)}</div>${edit}</div>`; editing(); return; }
   const add = k => p.history.reduce((t, g) => t + (g[k] || 0), 0);
   page.innerHTML = `<div class="pp"><section class="top">${playerCard(p)}<div><h1>${esc(p.name)}</h1><span class="soft">Average rating ${p.rating.toFixed(2)}</span></div><div class="facts">${[["Games", p.games], ["Goals", p.goals], ["Assists", p.assists], ["Player of the match", p.motm]].map(([t, v]) => `<div><b>${v}</b><span class="soft small">${t}</span></div>`).join("")}</div></section>
-    <section class="panel"><h2>Ratings</h2>${trend(p)}</section>
+    ${edit}<section class="panel"><h2>Ratings</h2>${trend(p)}</section>
     ${season.length > 1 ? `<section class="panel"><div class="row between"><h2>Head to head</h2><label class="row small" style="width:auto">against<select id="rival" style="width:auto;min-width:9rem;margin:0">${season.filter(x => x !== p).map(x => `<option value="${esc(x.name.toLowerCase())}">${esc(x.name)}</option>`).join("")}</select></label></div><div id="h2h"></div></section>` : ""}
-    <section class="panel"><h2>Every game</h2><table style="margin-top:.4rem"><thead><tr><th>Match</th><th>Rating</th><th>Goals</th><th>Assists</th><th>Shots</th><th>xG</th><th>Passes</th><th>Dribbles</th><th>Tackles</th><th>Saves</th></tr></thead><tbody>${p.history.map(g => `<tr class="go" data-m="${g.match}"><td><a href="#/m/${g.match}/page">${esc(g.name)}</a> <span class="soft small">${niceDate(g.played)}</span></td><td>${rate(g.rating)}</td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td>${k === "xg" ? g.xg.toFixed(2) : g[k]}</td>`).join("")}</tr>`).join("")}<tr><td class="soft">Total</td><td></td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td><b>${k === "xg" ? add(k).toFixed(2) : add(k)}</b></td>`).join("")}</tr></tbody></table></section>${edit}</div>`; editing();
+    <section class="panel"><h2>Every game</h2><table style="margin-top:.4rem"><thead><tr><th>Match</th><th>Rating</th><th>Goals</th><th>Assists</th><th>Shots</th><th>xG</th><th>Passes</th><th>Dribbles</th><th>Tackles</th><th>Saves</th></tr></thead><tbody>${p.history.map(g => `<tr class="go" data-m="${g.match}"><td><a href="#/m/${g.match}/page">${esc(g.name)}</a> <span class="soft small">${niceDate(g.played)}</span></td><td>${rate(g.rating)}</td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td>${k === "xg" ? g.xg.toFixed(2) : g[k]}</td>`).join("")}</tr>`).join("")}<tr><td class="soft">Total</td><td></td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td><b>${k === "xg" ? add(k).toFixed(2) : add(k)}</b></td>`).join("")}</tr></tbody></table></section></div>`; editing();
   $$("tr.go").forEach(t => t.onclick = () => location.hash = `#/m/${t.dataset.m}/page`);
   const rival = $("#rival"); if (!rival) return;
   const versus = () => {

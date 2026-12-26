@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Cards are bronze up to 69, silver from 70 and gold from 80
+- A player's card rating can be set by hand, or left to go up and down with matches
+- Ctrl and + or - makes the whole app bigger or smaller, Ctrl and 0 puts it back. The mouse wheel works too
+
 ## 1.2.0
 
 - Every player gets a card with a rating. Everyone starts on 60 and goes up or down with how they play

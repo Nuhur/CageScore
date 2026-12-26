@@ -451,6 +451,9 @@ def get_squad():
     out += [{**t, "id": None, "position": None, "photo": 0} for t in played.values()]
     for p in out:
         p["card"] = squad.card(p["history"])
+        p["earned"] = p["card"]["overall"]
+        if p.get("manual") is not None:            # set by hand, matches don't move it
+            p["card"]["overall"] = p["manual"]
     out.sort(key=lambda p: (-p["card"]["overall"], -(p["rating"] or 0), p["name"].lower()))
     return {"players": out}
 
@@ -474,6 +477,11 @@ def edit_regular(rid: int, b: dict = Body(...)):
     r = regular(rid)
     if "position" in b:
         db.update("regulars", rid, position=b["position"] if b["position"] in squad.POSITIONS else None)
+    if "manual" in b:
+        v = b["manual"]
+        if v is not None and (type(v) is not int or not 1 <= v <= 99):
+            raise HTTPException(400, "Pick a rating from 1 to 99.")
+        db.run("update regulars set manual=? where id=?", v, rid)
     name = squad.tidy(b.get("name") or "")
     if name and name != r["name"]:
         if db.one("select id from regulars where name=? and id!=?", name, rid):

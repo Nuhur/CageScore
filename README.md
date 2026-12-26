@@ -8,7 +8,7 @@ Everything runs on the PC, using the graphics card. Videos are never uploaded an
 
 ## Install (Windows)
 
-Download `CageScore-Setup` from the [latest release](https://github.com/Nuhur/CageScore/releases/latest) and run it. Windows may warn you because the app isn't signed: click **More info**, then **Run anyway**. To pin it, right-click its taskbar icon and choose **Pin to taskbar**.
+Download `CageScore-Setup` from the [latest release](https://github.com/Nuhur/CageScore/releases/latest) and run it. Windows may warn you because the app isn't signed: click **More info**, then **Run anyway**. Ctrl and + or - changes the size of everything. To pin it, right-click its taskbar icon and choose **Pin to taskbar**.
 
 It checks for new versions when it opens and installs them when you say so. Matches are kept in `%APPDATA%\CageScore\data` and survive updates. 4K games keep the original video too, so an hour can take 15 GB or more until the match is deleted.
 
@@ -23,7 +23,7 @@ It checks for new versions when it opens and installs them when you say so. Matc
 
 ## Players
 
-Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Names and photos stay on the PC.
+Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Up to 69 is bronze, 70 is silver and 80 is gold. A rating can also be set by hand under Edit on the player's page. Names and photos stay on the PC.
 
 ## Filming tips
 

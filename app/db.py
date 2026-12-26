@@ -27,7 +27,7 @@ create table if not exists events(
   player_id integer, player2_id integer, edited integer default 0,
   x real, y real, conf real default 1, status text default 'suggested');
 create table if not exists regulars(
-  id integer primary key, name text collate nocase unique, position text, photo integer default 0);
+  id integer primary key, name text collate nocase unique, position text, photo integer default 0, manual integer);
 """
 _lock = threading.RLock()
 _con = None
@@ -44,6 +44,9 @@ def con():
         have = {r["name"] for r in _con.execute("pragma table_info(matches)")}
         if "summary" not in have:                      # made by an older version
             _con.execute("alter table matches add column summary text")
+            _con.commit()
+        if "manual" not in {r["name"] for r in _con.execute("pragma table_info(regulars)")}:      # made by 1.2.0
+            _con.execute("alter table regulars add column manual integer")
             _con.commit()
         from .ratings import VERSION
         if _con.execute("pragma user_version").fetchone()[0] != VERSION:      # ratings are worked out differently now

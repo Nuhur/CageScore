@@ -194,3 +194,16 @@ def test_cards_start_on_60_and_move_with_ratings():
     assert of()["overall"] == of(6.0)["overall"] == 60
     assert of(4.5, 4.5, 4.5)["overall"] < 60 < of(9.5)["overall"] < of(*[9.5] * 10)["overall"] <= 99
     assert of(9.5)["form"] == "" and of(9, 9, 9)["form"] == "On fire" and of(4, 4, 4)["form"] == "Gone cold"
+
+
+def test_a_rating_can_be_set_by_hand(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import config, db, main
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(db, "_con", None)
+    c = TestClient(main.app)
+    p = c.post("/api/squad", json={"text": "Defenders\nChris"}).json()["players"][0]
+    of = lambda r: r.json()["players"][0]["card"]["overall"]
+    assert p["card"]["overall"] == 60 and of(c.patch(f"/api/squad/{p['id']}", json={"manual": 84})) == 84
+    assert c.patch(f"/api/squad/{p['id']}", json={"manual": 120}).status_code == 400 and of(c.get("/api/squad")) == 84
+    assert of(c.patch(f"/api/squad/{p['id']}", json={"manual": None})) == 60

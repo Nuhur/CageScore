@@ -13,7 +13,7 @@ const backend = packed ? path.join(process.resourcesPath, "backend") : path.join
 const python = process.env.CAGESCORE_PYTHON || (packed ? path.join(process.resourcesPath, "python", "python.exe") : "python");
 const home = app.getPath("userData"), log = path.join(home, "server.log"), sizeFile = path.join(home, "window.json");
 const LOOK = { dark: { color: "#0b0f12", symbolColor: "#93a3a6", height: 52 }, light: { color: "#f1f5f3", symbolColor: "#56655f", height: 52 } };
-let win, server, url, quitting = false;
+let win, server, url, quitting = false, zoom = 1, look = "dark";
 
 const freePort = () => new Promise(ok => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -37,6 +37,23 @@ async function startServer() {
   throw new Error("It took too long to start.");
 }
 
+function remember() {      // window size and zoom, for next time
+  const { width, height } = win.getNormalBounds();
+  try { fs.writeFileSync(sizeFile, JSON.stringify({ width, height, max: win.isMaximized(), zoom })); } catch {}
+}
+
+// Ctrl and + or - (or the mouse wheel) make everything bigger or smaller, Ctrl 0 puts it back
+const SIZES = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+function resize(way) {
+  const next = way === 0 ? 1 : way > 0 ? SIZES.find(z => z > zoom + .001) : SIZES.findLast(z => z < zoom - .001);
+  if (next) zoom = next;
+  showSize(); remember(); win.webContents.send("zoom", Math.round(zoom * 100));
+}
+function showSize() {
+  win.webContents.setZoomFactor(zoom);
+  if (process.platform === "win32") win.setTitleBarOverlay({ ...LOOK[look], height: Math.max(30, Math.round(52 * zoom)) });      // keeps the window buttons in line
+}
+
 function failed(why) {
   let tail = ""; try { tail = fs.readFileSync(log, "utf8").trim().split("\n").slice(-6).join("\n"); } catch {}
   dialog.showErrorBox("CageScore had to stop", `${why}\n\n${tail}\n\nThe full log is at ${log}`);
@@ -52,12 +69,20 @@ function openWindow() {
   });
   win.removeMenu();
   if (b.max) win.maximize();
+  if (SIZES.includes(b.zoom)) zoom = b.zoom;
+  win.webContents.on("did-finish-load", showSize);
+  win.webContents.on("before-input-event", (e, k) => {
+    if (k.type !== "keyDown" || !(k.control || k.meta) || k.alt) return;
+    const way = { "+": 1, "=": 1, "-": -1, "_": -1, "0": 0 }[k.key];
+    if (way !== undefined) { e.preventDefault(); resize(way); }
+  });
+  win.webContents.on("zoom-changed", (_, way) => resize(way === "in" ? 1 : -1));
   win.once("ready-to-show", () => win.show());
   win.loadFile(path.join(__dirname, "loading.html"));
   win.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:/.test(u)) shell.openExternal(u); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, u) => { if (!url || !u.startsWith(url)) e.preventDefault(); });
   win.on("close", async e => {
-    if (!win.isMinimized()) { const max = win.isMaximized(), { width, height } = win.getNormalBounds(); try { fs.writeFileSync(sizeFile, JSON.stringify({ width, height, max })); } catch {} }
+    if (!win.isMinimized()) remember();
     if (quitting || !url) return;
     e.preventDefault();
     const busy = await fetch(url + "api/busy").then(r => r.json()).then(r => r.busy).catch(() => false);
@@ -85,7 +110,7 @@ function setUpUpdates() {
 }
 ipcMain.on("check", () => { asked = true; updater ? updater.checkForUpdates().catch(() => {}) : tell("off"); });
 ipcMain.on("install", () => { quitting = true; updater?.quitAndInstall(true, true); });
-ipcMain.on("theme", (_, t) => { if (LOOK[t] && process.platform === "win32") win?.setTitleBarOverlay(LOOK[t]); });
+ipcMain.on("theme", (_, t) => { if (LOOK[t]) { look = t; if (win) showSize(); } });
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on("window-all-closed", () => app.quit());
