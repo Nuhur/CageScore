@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, identity, keepers, pipeline, ratings, talk, teams, xg
+from . import config, db, identity, keepers, pipeline, ratings, squad, talk, teams, xg
 from .events import direction
 from .pitch import Pitch
 from .version import NAME, VERSION
@@ -134,6 +134,11 @@ def busy():
 
 
 # ---------- matches ----------
+def season():
+    """Everyone's rated games, from the summaries kept with each match."""
+    return matches()["season"]
+
+
 @app.get("/api/matches")
 def matches():
     ms = db.rows("select id,name,played,status,progress,message,summary from matches order by played desc, id desc")
@@ -160,8 +165,8 @@ def matches():
             t["best"] = max(t["best"], p["rating"])
             t["motm"] += p is r["players"][0]
             t["history"].append({**p, "match": m["id"], "name": m["name"], "played": m["played"], "score": r["score"]})
-    season = sorted(({**t, "rating": round(t["total"] / t["games"], 2)} for t in table.values()), key=lambda t: -t["rating"])
-    return {"matches": ms, "season": season}
+    table = sorted(({**t, "rating": round(t["total"] / t["games"], 2)} for t in table.values()), key=lambda t: -t["rating"])
+    return {"matches": ms, "season": table}
 
 
 @app.post("/api/matches")
@@ -419,6 +424,97 @@ def confirm_all(mid: int, b: dict = Body(...)):
         if e["status"] == "suggested" and e["type"] == b["type"] and e["player_id"]:
             db.update("events", e["id"], status="confirmed")
     return state(mid)
+
+
+# ---------- squad ----------
+def photo_file(rid):
+    p = config.DATA / "photos"
+    p.mkdir(parents=True, exist_ok=True)
+    return p / f"{int(rid)}.jpg"
+
+
+def regular(rid):
+    r = db.one("select * from regulars where id=?", rid)
+    if not r:
+        raise HTTPException(404, "That player isn't in the squad.")
+    return r
+
+
+@app.get("/api/squad")
+def get_squad():
+    """Everyone in the squad, plus anyone who has played but was never added."""
+    played = {t["name"].strip().lower(): t for t in season()}
+    out = []
+    for r in db.rows("select * from regulars order by name"):
+        t = played.pop(r["name"].lower(), None)
+        out.append({**(t or {"games": 0, "goals": 0, "assists": 0, "motm": 0, "history": []}), **r, "rating": t["rating"] if t else None})
+    out += [{**t, "id": None, "position": None, "photo": 0} for t in played.values()]
+    for p in out:
+        p["card"] = squad.card(p["history"])
+    out.sort(key=lambda p: (-p["card"]["overall"], -(p["rating"] or 0), p["name"].lower()))
+    return {"players": out}
+
+
+@app.post("/api/squad")
+def add_squad(b: dict = Body(...)):
+    names = squad.read_list(str(b.get("text") or "")[:20000])
+    if not names:
+        raise HTTPException(400, "Type at least one name first.")
+    for name, pos in names:
+        old = db.one("select id from regulars where name=?", name)
+        if old is None:
+            db.insert("regulars", name=name, position=pos)
+        elif pos:
+            db.update("regulars", old["id"], position=pos)
+    return {**get_squad(), "added": len(names)}
+
+
+@app.patch("/api/squad/{rid}")
+def edit_regular(rid: int, b: dict = Body(...)):
+    r = regular(rid)
+    if "position" in b:
+        db.update("regulars", rid, position=b["position"] if b["position"] in squad.POSITIONS else None)
+    name = squad.tidy(b.get("name") or "")
+    if name and name != r["name"]:
+        if db.one("select id from regulars where name=? and id!=?", name, rid):
+            raise HTTPException(400, f"There's already a {name}. Add a last initial to tell them apart.")
+        db.update("regulars", rid, name=name)
+        db.run("update players set name=? where lower(trim(name))=?", name, r["name"].lower())      # past games come along
+        db.run("update matches set summary=null")
+    return get_squad()
+
+
+@app.delete("/api/squad/{rid}")
+def drop_regular(rid: int):
+    regular(rid)
+    photo_file(rid).unlink(missing_ok=True)
+    db.run("delete from regulars where id=?", rid)
+    return get_squad()
+
+
+@app.put("/api/squad/{rid}/photo")
+async def set_photo(rid: int, request: Request):
+    r, data = regular(rid), await request.body()
+    if not data.startswith(b"\xff\xd8") or len(data) > 5_000_000:
+        raise HTTPException(400, "That picture couldn't be used. Try a different one.")
+    photo_file(rid).write_bytes(data)
+    db.update("regulars", rid, photo=r["photo"] + 1)          # the number changes so the old one isn't shown
+    return get_squad()
+
+
+@app.delete("/api/squad/{rid}/photo")
+def drop_photo(rid: int):
+    regular(rid)
+    photo_file(rid).unlink(missing_ok=True)
+    db.update("regulars", rid, photo=0)
+    return get_squad()
+
+
+@app.get("/api/squad/{rid}/photo")
+def get_photo(rid: int):
+    if not photo_file(regular(rid)["id"]).exists():
+        raise HTTPException(404, "No photo yet.")
+    return FileResponse(photo_file(rid), media_type="image/jpeg")
 
 
 # ---------- match page ----------

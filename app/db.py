@@ -26,6 +26,8 @@ create table if not exists events(
   frame integer, type text, outcome text, track integer, track2 integer,
   player_id integer, player2_id integer, edited integer default 0,
   x real, y real, conf real default 1, status text default 'suggested');
+create table if not exists regulars(
+  id integer primary key, name text collate nocase unique, position text, photo integer default 0);
 """
 _lock = threading.RLock()
 _con = None

@@ -21,6 +21,10 @@ It checks for new versions when it opens and installs them when you say so. Matc
 5. **Moments.** Count or reject what it found. Add anything it missed with G (goal), S (shot), P, D or T while watching.
 6. **Match page.** Ratings, highlights and stats. Copy picture puts the ratings in one image for the group chat, and Save highlights video cuts the goals and best chances into one clip.
 
+## Players
+
+Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Names and photos stay on the PC.
+
 ## Filming tips
 
 - Best spot with one phone: a corner where two fences meet, about 3 m up, 2 m back from the lines. It's the only place that fits a whole 44 x 27 m pitch in one shot.
@@ -45,6 +49,7 @@ It checks for new versions when it opens and installs them when you say so. Matc
 | Suggest moments | `app/events.py` | Possession spells, then rules for each change |
 | xG | `app/xg.py` | Logistic regression on distance and goal angle |
 | Ratings | `app/ratings.py` | Points per action from a 6.0 start |
+| Player cards | `app/squad.py` | One rating from every game, starting from 60 |
 | Highlights | `app/talk.py` | Awards for the match, and which moments make the video |
 
 The server is FastAPI with SQLite and the front end is plain JavaScript. `desktop/` wraps them in an Electron window with its own copy of Python, so nothing else needs installing.

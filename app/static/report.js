@@ -5,7 +5,8 @@ const clock = (f, fps) => { const s = Math.floor(f / fps); return Math.floor(s /
 const rateColour = r => r >= 9 ? "#3b6cf0" : r >= 8 ? "#0b8577" : r >= 7 ? "#25843f" : r >= 6.5 ? "#e0b13a" : r >= 6 ? "#5a6b7d" : "#cf3f3f";
 const rate = r => `<span class="rate ${r >= 6.5 && r < 7 ? "dark" : ""}" style="background:${rateColour(r)}">${r.toFixed(1)}</span>`;
 const initials = n => { const w = String(n).trim().split(/\s+/); return esc(((w[0] || "?")[0] + (w[1] ? w[1][0] : (w[0] || "")[1] || "")).toUpperCase()); };
-const face = (p, big) => `<span class="face ${p.bib == null ? "" : p.bib ? "bib" : "non"} ${big ? "big" : ""}">${initials(p.name)}</span>`;
+const PHOTO = {};         // name in small letters: picture address, filled in by the app
+const face = (p, big) => { const pic = PHOTO[String(p.name).toLowerCase()]; return `<span class="face ${p.bib == null ? "" : p.bib ? "bib" : "non"} ${big ? "big" : ""} ${pic ? "pic" : ""}">${pic ? `<img src="${pic}" alt="">` : initials(p.name)}</span>`; };
 const chip = p => `<span class="chip ${p.bib ? "bib" : "non"}">${p.number}</span>`;
 const BIB = "M-1-1.15h.5a.5.5 0 0 0 1 0h.5v.9a.6.6 0 0 0 .35.5v1.1h-2.7v-1.1a.6.6 0 0 0 .35-.5z";
 const kit = bib => `<svg class="kit" viewBox="-1.5 -1.4 3 3" aria-hidden="true">${bib ? `<path class="b" d="${BIB}"/>` : `<path class="n" d="M-.55-1.15a.6.4 0 0 0 1.1 0l.85.45-.3.8-.35-.12v1.4h-1.5v-1.4l-.35.12-.3-.8z"/>`}</svg>`;

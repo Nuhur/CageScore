@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- Every player gets a card with a rating. Everyone starts on 60 and goes up or down with how they play
+- Players page is split into attackers, midfielders and defenders
+- Paste a whole list of players in one go
+- Photos can be added to each player
+- Names are suggested when adding players to a match, so stats don't get split by a typo
+
 ## 1.1.1
 
 - Finds the ball more often, by day and under floodlights

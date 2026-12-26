@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from app import events, identity, keepers, ratings, talk, xg
+from app import events, identity, keepers, ratings, squad, talk, xg
 from app.pitch import Pitch, landmarks
 from app.tracker import Tracker
 
@@ -182,3 +182,15 @@ def test_far_part_covers_the_far_end_only():
     p = Pitch({"corner_near_left": [200, 1000], "corner_near_right": [1700, 1000], "corner_far_left": [700, 300], "corner_far_right": [1200, 300]}, 44.4, 27, 3.7)
     x0, y0, x1, y1 = pipeline.far_part(p, 1920, 1080)
     assert y0 < 300 / 1080 and y1 > .5 and x0 < 700 / 1920 and x1 > 1200 / 1920
+
+
+def test_reading_a_pasted_squad():
+    text = "Best attacker\nAlan\nbob smith\n\n, midfielder\nCarl\nalan\n\n, defender\nDefoe\nMidge jr\n"
+    assert squad.read_list(text) == [("Alan", "ATT"), ("Bob Smith", "ATT"), ("Carl", "MID"), ("Defoe", "DEF"), ("Midge Jr", "DEF")]
+
+
+def test_cards_start_on_60_and_move_with_ratings():
+    of = lambda *r: squad.card([{"rating": x} for x in r])
+    assert of()["overall"] == of(6.0)["overall"] == 60
+    assert of(4.5, 4.5, 4.5)["overall"] < 60 < of(9.5)["overall"] < of(*[9.5] * 10)["overall"] <= 99
+    assert of(9.5)["form"] == "" and of(9, 9, 9)["form"] == "On fire" and of(4, 4, 4)["form"] == "Gone cold"

@@ -17,6 +17,12 @@ async function api(path, method = "GET", body) {
   return d;
 }
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 4000); }
+async function squad(path = "", method, body) {      // every reply is the whole squad, so photos stay up to date
+  const d = await api("squad" + path, method, body);
+  for (const k in PHOTO) delete PHOTO[k];
+  for (const p of d.players) if (p.photo) PHOTO[p.name.toLowerCase()] = `/api/squad/${p.id}/photo?v=${p.photo}`;
+  return d.players;
+}
 const tryTo = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
 function ask(title, text, yes, danger) {
   const d = $("#ask");
@@ -84,22 +90,52 @@ async function home() {
 
 // ---------- players ----------
 const trend = p => `<div class="trend">${p.history.slice().reverse().slice(-14).map(g => `<a href="#/m/${g.match}/page" title="${esc(g.name)}"><b style="color:var(--ink)">${g.rating.toFixed(1)}</b><i style="height:${Math.max(4, (g.rating - 3) / 7 * 100)}%;background:${rateColour(g.rating)}"></i>${niceDate(g.played).replace(/^\w+,? /, "")}</a>`).join("")}</div>`;
+const POS = [["ATT", "Attackers"], ["MID", "Midfielders"], ["DEF", "Defenders"], [null, "No position yet"]];
+const tier = o => o >= 80 ? "gold" : o >= 68 ? "green" : "plain";
+function playerCard(p) {
+  const c = p.card, pic = PHOTO[p.name.toLowerCase()];
+  return `<a class="pcard ${tier(c.overall)}" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="ov"><b>${c.overall}</b>${p.position || ""}</span>${c.form ? `<em class="${c.form === "On fire" ? "hot" : "cold"}">${c.form}</em>` : ""}
+    <span class="shot">${pic ? `<img src="${pic}" alt="">` : initials(p.name)}</span><strong>${esc(p.name)}</strong>
+    <span class="gm">${p.games ? `${p.games} ${p.games === 1 ? "game" : "games"}` : "No games yet"}</span></a>`;
+}
 async function players() {
   nav(null, null, "Players");
-  const { season } = await api("matches");
-  if (!season.length) { page.innerHTML = `<div class="empty"><h1>No players yet</h1><p>Once you've rated a match, everyone's season stats show up here.</p><a class="btn main" href="#/">Go to matches</a></div>`; return; }
-  page.innerHTML = `<section class="panel"><table><thead><tr><th>Player</th><th>Rating</th><th>Last five</th><th>Games</th><th>Goals</th><th>Assists</th><th>Best game</th><th>Player of the match</th></tr></thead><tbody>${season.map(p => `<tr class="go" data-n="${esc(p.name.toLowerCase())}"><td><a class="row" href="#/p/${encodeURIComponent(p.name.toLowerCase())}">${face({ name: p.name })}<b style="font-weight:600">${esc(p.name)}</b></a></td><td>${rate(p.rating)}</td><td><span class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:4px;font-size:.82rem">${p.history.slice(0, 5).reverse().map(g => rate(g.rating)).join("")}</span></td><td>${p.games}</td><td>${p.goals}</td><td>${p.assists}</td><td>${p.best.toFixed(1)}</td><td>${p.motm}</td></tr>`).join("")}</tbody></table></section><p class="soft small" style="margin-top:.8rem">Spell names the same way in each match so they add up.</p>`;
-  $$("tr.go").forEach(t => t.onclick = () => location.hash = "#/p/" + encodeURIComponent(t.dataset.n));
+  let list = await squad();
+  const draw = () => {
+    page.innerHTML = `<div class="squad">${list.length ? "" : `<div class="empty" style="margin-bottom:1.5rem"><h1>Add your players</h1><p>Paste everyone in one go. Their cards fill up as you rate matches.</p></div>`}
+      ${POS.map(([k, t]) => { const ps = list.filter(p => (p.position || null) === k); return ps.length ? `<section><h2>${t} <span class="soft">${ps.length}</span></h2><div class="pcards">${ps.map(playerCard).join("")}</div></section>` : ""; }).join("")}
+      <details class="panel" ${list.length ? "" : "open"}><summary>Add players</summary><form class="stack"><label>One name a line. Put Attackers, Midfielders or Defenders on its own line above each group.<textarea rows="8" placeholder="Attackers&#10;Sam&#10;Alex&#10;&#10;Defenders&#10;Chris"></textarea></label><button class="main">Add to players</button></form></details></div>`;
+    $("form", page).onsubmit = tryTo(async e => { e.preventDefault(); const count = () => list.filter(p => p.id).length, had = count(); list = await squad("", "POST", { text: $("textarea", page).value }); draw(); toast(count() > had ? `Added ${count() - had} ${count() - had === 1 ? "player" : "players"}.` : "They were already in, so positions were updated."); });
+  };
+  draw();
 }
+const square = file => new Promise((ok, no) => {      // cropped to a square, a bit above the middle so faces stay in
+  const im = new Image(); im.onerror = () => no(new Error("That picture couldn't be opened. Try a JPG or PNG."));
+  im.onload = () => { const n = Math.min(im.width, im.height), c = document.createElement("canvas"); c.width = c.height = 512; c.getContext("2d").drawImage(im, (im.width - n) / 2, (im.height - n) * .25, n, n, 0, 0, 512, 512); URL.revokeObjectURL(im.src); c.toBlob(ok, "image/jpeg", .9); };
+  im.src = URL.createObjectURL(file);
+});
 async function player(n) {
-  const { season } = await api("matches"), p = season.find(x => x.name.toLowerCase() === n);
+  const everyone = await squad(), p = everyone.find(x => x.name.toLowerCase() === n), season = everyone.filter(x => x.games);
   nav(null, null, p ? p.name : "Player");
-  if (!p) throw new Error("That player hasn't got any ratings yet.");
+  if (!p) throw new Error("That player isn't here any more.");
+  const edit = p.id ? `<details class="panel"><summary>Edit ${esc(p.name)}</summary><div class="two" style="margin-top:.8rem"><label>Name<input id="pname" value="${esc(p.name)}" maxlength="40"></label><label>Position<select id="ppos">${POS.map(([k, t]) => `<option value="${k || ""}" ${k === (p.position || null) ? "selected" : ""}>${k ? t.slice(0, -1) : t}</option>`).join("")}</select></label></div>
+    <div class="row" style="margin-top:.9rem"><label class="btn" style="color:var(--ink)">${p.photo ? "Change photo" : "Add a photo"}<input type="file" id="pphoto" accept="image/*" hidden></label>${p.photo ? `<button class="plain" id="nophoto">Remove photo</button>` : ""}<button class="plain bad" id="gone" style="margin-left:auto">Remove from players</button></div></details>` : `<section class="panel row between"><span class="soft">Not in your players list yet.</span><button id="join">Add ${esc(p.name)}</button></section>`;
+  const editing = () => {
+    const at = "/" + p.id, back = tryTo(async (...a) => { await squad(...a); await player(n); });
+    if ($("#join")) $("#join").onclick = () => back("", "POST", { text: p.name });
+    if (!p.id) return;
+    $("#pname").onchange = tryTo(async e => { await squad(at, "PATCH", { name: e.target.value }); const now = (await squad()).find(x => x.id === p.id); location.replace("#/p/" + encodeURIComponent(now.name.toLowerCase())); if (now.name.toLowerCase() === n) await player(n); });
+    $("#ppos").onchange = e => back(at, "PATCH", { position: e.target.value });
+    $("#pphoto").onchange = tryTo(async e => { const f = e.target.files[0]; if (!f) return; const r = await fetch(`/api/squad/${p.id}/photo`, { method: "PUT", body: await square(f) }); if (!r.ok) throw new Error("That picture couldn't be saved."); await player(n); });
+    if ($("#nophoto")) $("#nophoto").onclick = () => back(at + "/photo", "DELETE");
+    $("#gone").onclick = tryTo(async () => { if (await ask(`Remove ${p.name}?`, "Their photo and position go. Any games they've played stay.", "Remove", true)) { await squad(at, "DELETE"); location.hash = "#/players"; } });
+  };
+  if (!p.games) { page.innerHTML = `<div class="pp"><div class="solo">${playerCard(p)}</div>${edit}</div>`; editing(); return; }
   const add = k => p.history.reduce((t, g) => t + (g[k] || 0), 0);
-  page.innerHTML = `<div class="pp"><section class="top">${face({ name: p.name }, true)}<div><h1>${esc(p.name)}</h1><span class="soft">Average rating ${p.rating.toFixed(2)}</span></div><div class="facts">${[["Games", p.games], ["Goals", p.goals], ["Assists", p.assists], ["Player of the match", p.motm]].map(([t, v]) => `<div><b>${v}</b><span class="soft small">${t}</span></div>`).join("")}</div></section>
+  page.innerHTML = `<div class="pp"><section class="top">${playerCard(p)}<div><h1>${esc(p.name)}</h1><span class="soft">Average rating ${p.rating.toFixed(2)}</span></div><div class="facts">${[["Games", p.games], ["Goals", p.goals], ["Assists", p.assists], ["Player of the match", p.motm]].map(([t, v]) => `<div><b>${v}</b><span class="soft small">${t}</span></div>`).join("")}</div></section>
     <section class="panel"><h2>Ratings</h2>${trend(p)}</section>
     ${season.length > 1 ? `<section class="panel"><div class="row between"><h2>Head to head</h2><label class="row small" style="width:auto">against<select id="rival" style="width:auto;min-width:9rem;margin:0">${season.filter(x => x !== p).map(x => `<option value="${esc(x.name.toLowerCase())}">${esc(x.name)}</option>`).join("")}</select></label></div><div id="h2h"></div></section>` : ""}
-    <section class="panel"><h2>Every game</h2><table style="margin-top:.4rem"><thead><tr><th>Match</th><th>Rating</th><th>Goals</th><th>Assists</th><th>Shots</th><th>xG</th><th>Passes</th><th>Dribbles</th><th>Tackles</th><th>Saves</th></tr></thead><tbody>${p.history.map(g => `<tr class="go" data-m="${g.match}"><td><a href="#/m/${g.match}/page">${esc(g.name)}</a> <span class="soft small">${niceDate(g.played)}</span></td><td>${rate(g.rating)}</td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td>${k === "xg" ? g.xg.toFixed(2) : g[k]}</td>`).join("")}</tr>`).join("")}<tr><td class="soft">Total</td><td></td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td><b>${k === "xg" ? add(k).toFixed(2) : add(k)}</b></td>`).join("")}</tr></tbody></table></section></div>`;
+    <section class="panel"><h2>Every game</h2><table style="margin-top:.4rem"><thead><tr><th>Match</th><th>Rating</th><th>Goals</th><th>Assists</th><th>Shots</th><th>xG</th><th>Passes</th><th>Dribbles</th><th>Tackles</th><th>Saves</th></tr></thead><tbody>${p.history.map(g => `<tr class="go" data-m="${g.match}"><td><a href="#/m/${g.match}/page">${esc(g.name)}</a> <span class="soft small">${niceDate(g.played)}</span></td><td>${rate(g.rating)}</td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td>${k === "xg" ? g.xg.toFixed(2) : g[k]}</td>`).join("")}</tr>`).join("")}<tr><td class="soft">Total</td><td></td>${["goal", "assist", "shots", "xg", "pass", "dribble", "tackle", "save"].map(k => `<td><b>${k === "xg" ? add(k).toFixed(2) : add(k)}</b></td>`).join("")}</tr></tbody></table></section>${edit}</div>`; editing();
   $$("tr.go").forEach(t => t.onclick = () => location.hash = `#/m/${t.dataset.m}/page`);
   const rival = $("#rival"); if (!rival) return;
   const versus = () => {
@@ -253,7 +289,7 @@ const labelAt = (ls, f) => { let r = null; for (const [a, p] of ls || []) if (a 
 async function review(id) {
   let s = await api("matches/" + id), m = s.match;
   if (m.status !== "ready") { location.hash = `#/m/${id}/setup`; return; }
-  nav(m, "review");
+  nav(m, "review"); const regulars = await squad().catch(() => []);
   let tab = s.players.length && s.named && !s.questions.some(q => q.needed) ? "moments" : "people", kind = "shot", open = null, all = false, skipped = new Set(), focus = [], pick = null;
   const parts = {}, person = pid => s.players.find(p => p.id === pid);
   const part = k => { if (!(k in parts)) { parts[k] = []; api(`matches/${id}/tracks/${k}`).then(d => parts[k] = d).catch(() => {}); } return parts[k]; };
@@ -313,8 +349,9 @@ async function review(id) {
         <div class="row small"><button class="plain" id="again">Watch again</button><button class="plain" id="skip">Skip</button><span class="soft">${qs.length} to check</span></div></div>`;
     } else ask = `<div class="askbox"><h3>Names are done</h3><p class="small">${spare && !all ? "You can go to Moments now. " : ""}If you spot a wrong name in the video, click that player and pick the right one.</p>${spare && !all ? `<div class="row"><button class="main" id="tomoments">Go to moments</button><button id="more">Do ${spare} more checks</button></div><p class="small soft" style="margin-top:.6rem">The extra checks only add missing passes and fill in heatmaps.</p>` : ""}</div>`;
     const inGoal = bib => { const ks = s.keepers.filter(k => k.bib === bib); return `<h3 class="small" style="margin-top:.9rem">In goal</h3>${ks.some(k => k.guess) ? `<p class="small soft">Worked out from who stayed nearest the goal. Fix any that are wrong.</p>` : ks.length ? "" : `<p class="small soft">Couldn't tell who was in goal. Go to each change in the video and add it here.</p>`}<ul class="people">${ks.map(k => `<li><button class="plain small" data-go="${k.frame}">${clock(k.frame, s.fps)}</button><span class="grow">${esc(person(k.player_id)?.name)}</span><button class="plain small" data-unkeep="${k.frame}" data-bib="${+bib}">Remove</button></li>`).join("")}</ul><form class="row" data-goal><select style="width:auto" class="grow" aria-label="Who went in goal">${s.players.filter(p => !!p.bib === bib).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select><button>In goal from this time</button></form>`; };
-    const list = bib => `<h3 style="margin-top:1rem">${bib ? "Bibs" : "Non-bibs"}</h3><ul class="people">${s.players.filter(p => !!p.bib === bib).map(p => `<li>${chip(p)}<span class="grow">${esc(p.name)}</span><button class="plain small" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join("")}</ul><form data-add="${+bib}" class="row"><input class="grow" style="width:auto" placeholder="Name" aria-label="Add a player to ${bib ? "bibs" : "non-bibs"}" maxlength="40"><button>Add</button></form>${s.named ? inGoal(bib) : ""}`;
-    $("#body").innerHTML = ask + list(true) + list(false);
+    const list = bib => `<h3 style="margin-top:1rem">${bib ? "Bibs" : "Non-bibs"}</h3><ul class="people">${s.players.filter(p => !!p.bib === bib).map(p => `<li>${chip(p)}<span class="grow">${esc(p.name)}</span><button class="plain small" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join("")}</ul><form data-add="${+bib}" class="row"><input class="grow" style="width:auto" list="regulars" placeholder="Name" aria-label="Add a player to ${bib ? "bibs" : "non-bibs"}" maxlength="40"><button>Add</button></form>${s.named ? inGoal(bib) : ""}`;
+    const here = new Set(s.players.map(p => p.name.toLowerCase()));
+    $("#body").innerHTML = ask + list(true) + list(false) + `<datalist id="regulars">${regulars.filter(p => !here.has(p.name.toLowerCase())).map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
     const watch = () => { focus = q.kind === "who" ? [q.track] : [q.track, q.track2]; P.clip(q.frame - (q.kind === "who" ? 10 : 45), q.frame + 12); };
     if (q && s.named) { const key = q.frame + "/" + q.track; if (asked !== key) { asked = key; watch(); } $("#again").onclick = watch; $("#skip").onclick = () => { skipped.add(key); draw(); }; } else if (!pick) focus = [];
     if ($("#more")) { $("#more").onclick = () => { all = true; draw(); }; $("#tomoments").onclick = () => { tab = "moments"; draw(); }; }
@@ -391,4 +428,4 @@ async function route() {
     else await home();
   } catch (e) { nav(); page.innerHTML = `<div class="empty"><h1>That didn't open</h1><p>${esc(e.message)}</p><a class="btn main" href="#/">Back to matches</a></div>`; }
 }
-window.addEventListener("hashchange", route); theme(document.documentElement.dataset.theme); updates(); route();
+window.addEventListener("hashchange", route); theme(document.documentElement.dataset.theme); updates(); squad().catch(() => {}).then(route);

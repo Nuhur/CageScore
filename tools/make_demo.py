@@ -17,7 +17,7 @@ L, W, G, GH = 44.4, 27.0, 3.7, 1.8
 T = 7                      # players a side
 N = 2 * T
 FPS, VW, VH = 25, 1920, 1080
-NAMES = ["Ade", "Bilal", "Callum", "Dami", "Emre", "Farhan", "George",
+NAMES = ["Ade", "Bilal", "Callum", "Dami", "Emre", "Felix", "George",
          "Hamza", "Idris", "Jay", "Kofi", "Luca", "Mo", "Nabil"]
 SHIRTS = [(60, 60, 200), (150, 60, 40), (240, 240, 240), (40, 40, 40), (150, 40, 120), (90, 130, 60), (190, 170, 60)]   # BGR
 BIB = (30, 140, 255)
