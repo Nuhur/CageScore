@@ -141,7 +141,12 @@ def highlights(mid, clips):
                            "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)], **quiet)
     if done.returncode:
         raise ValueError("The highlights couldn't be made.")
+    (folder(mid) / "highlights.json").write_text(json.dumps(clips))      # so a moment can still be found once the match video is gone
     return out
+
+
+def video_files(mid):
+    return [p for p in (folder(mid) / n for n in ("match.mp4", "original", "upload")) if p.exists()]
 
 
 def looks(cap, start, end, around):

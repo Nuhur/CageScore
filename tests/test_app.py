@@ -62,3 +62,22 @@ def test_a_game_planned_ahead_keeps_its_teams(client):
     client.delete(f"/api/squad/{ids[0]}")
     assert "n0" not in client.get("/api/matches").json()["matches"][0]["slots"]
     assert client.post("/api/games", json={"kickoff": "soon"}).status_code == 400
+
+
+def test_final_score_and_youtube_link(client):
+    mid = client.post("/api/matches", json={"name": "Sat", "length": 44.4, "width": 27, "goal_width": 3.7}).json()["id"]
+    put = lambda **b: client.patch(f"/api/matches/{mid}", json=b)
+    assert put(final=[8, 6]).json()["match"]["final"] == [8, 6]
+    assert put(final=[8]).status_code == 400 and put(final=["8", 6]).status_code == 400
+    for link in ("https://youtu.be/abcdefghi_1?si=x", "https://www.youtube.com/watch?t=3&v=abcdefghi_1", "youtube.com/shorts/abcdefghi_1"):
+        assert put(youtube=link).json()["match"]["youtube"] == "abcdefghi_1"
+    assert put(youtube="https://example.com/abcdefghi_1").status_code == 400
+    assert client.delete(f"/api/matches/{mid}/video").status_code == 409
+
+
+def test_what_counts_without_checking():
+    from app.main import counts
+    e = {"status": "suggested", "type": "shot", "outcome": "goal", "player_id": None, "player2_id": None, "bib": True}
+    assert counts(e) and counts({**e, "outcome": "saved", "player2_id": 4})
+    assert not counts({**e, "outcome": "off"}) and not counts({**e, "type": "interception", "player_id": 3})
+    assert counts({**e, "type": "interception", "player_id": 3, "status": "confirmed"}) and not counts({**e, "status": "rejected"})

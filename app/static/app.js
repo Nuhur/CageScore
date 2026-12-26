@@ -46,7 +46,7 @@ const nextGame = games => { const g = games.filter(m => m.status === "planned" &
 // ---------- frame ----------
 function nav(m, on, title) {
   $("#nav").innerHTML = m ? `<span class="where">${esc(m.name)}</span><div class="links">` + [["page", "Match"], ["review", "Review"], ["setup", "Setup"]]
-    .filter(([k]) => k === "setup" || m.status === "ready").map(([k, t]) => `<a href="#/m/${m.id}/${k}" class="${k === on ? "on" : ""}">${t}</a>`).join("") + "</div>" : `<span class="where">${title || ""}</span>`;
+    .filter(([k]) => m.status === "ready" ? k === "page" || m.has_video !== false : k === "setup").map(([k, t]) => `<a href="#/m/${m.id}/${k}" class="${k === on ? "on" : ""}">${t}</a>`).join("") + "</div>" : `<span class="where">${title || ""}</span>`;
   rail(m?.id);
 }
 async function rail(current) {
@@ -56,7 +56,7 @@ async function rail(current) {
   const { matches } = await api("matches").catch(() => ({ matches: [] }));
   $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}</a>`).join("") : "");
 }
-const matchLink = m => m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? (m.best ? "page" : "review") : "setup"}`;
+const matchLink = m => m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? "page" : "setup"}`;
 function theme(t) { document.documentElement.dataset.theme = t; try { localStorage.theme = t; } catch {} $("#theme").innerHTML = icon(t === "dark" ? "sun" : "moon"); desktop?.theme(t); }
 $("#theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 $("#railadd").innerHTML = icon("plus") + "<span>Set up a game</span>";
@@ -86,7 +86,7 @@ async function home() {
     const plan = next ? `<section class="next"><div><h1>${esc(next.name)}</h1><p class="soft">${koText(next.kickoff)}${next.place ? `<br>${esc(next.place)}` : ""}</p><strong data-until="${next.kickoff}">${until(next.kickoff)}</strong><div class="row"><a class="btn ${over ? "main" : ""}" href="#/new/${next.id}">Add the video</a><a class="btn ${over || n ? "" : "main"}" href="#/teams/${next.id}">${n ? "Change teams or time" : "Pick the teams"}</a></div></div>${smallPitch(next, people)}</section>`
       : `<section class="next none"><div><h1>When's the next game?</h1><p class="soft">Set the date, kick-off, place and teams now. After you've played, add the video and CageScore already knows who's in it.</p><div class="row"><a class="btn main" href="#/teams/new">Set up a game</a><a class="btn" href="#/new">Add a match you've already played</a></div></div>${smallPitch({ slots: {}, shapes: { b: "3-2-1", n: "3-2-1" } }, [])}</section>`;
     const row = m => `<a class="fixture" href="${matchLink(m)}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
-        : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${m.status === "planned" ? `<span data-until="${m.kickoff}">${until(m.kickoff)}</span>` : BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Ready for you to review" : m.status === "failed" ? esc(m.message) : m.status === "new" ? "Needs its video" : "Needs setting up"}</span>`}
+        : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${m.status === "planned" ? `<span data-until="${m.kickoff}">${until(m.kickoff)}</span>` : BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Nothing counted yet" : m.status === "failed" ? esc(m.message) : m.status === "new" ? "Needs its video" : "Needs setting up"}</span>`}
         <button class="icon" data-del="${m.id}" aria-label="Delete ${esc(m.name)}">${icon("trash")}</button></a>`;
     page.innerHTML = `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${last.score.bibs}<span class="soft" style="font-weight:400"> : </span>${last.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
@@ -414,6 +414,7 @@ class Bird {
 const stepper = n => `<ol class="stepper">${["Line up the pitch", "Name the players", "Track the match"].map((t, i) => `<li class="${i + 1 === n ? "on" : i + 1 < n ? "done" : ""}" ${i + 1 === n ? `aria-current="step"` : ""}><b>${i + 1}</b>${t}</li>`).join("")}</ol>`;
 async function setup(id) {
   const s = await api("matches/" + id), m = s.match;
+  if (m.status === "ready" && !s.has_video) { location.replace(`#/m/${id}/page`); return; }
   if (m.status === "planned") { location.replace("#/teams/" + id); return; }
   nav(m, "setup");
   if (["new", "failed"].includes(m.status)) {
@@ -422,7 +423,7 @@ async function setup(id) {
   if (BUSY.includes(m.status)) {
     let now = m, timer; const conv = m.status === "converting";
     page.innerHTML = `${conv ? "" : stepper(3)}<div class="empty"><h1>${conv ? "Getting the video ready" : "Tracking everyone"}</h1><p id="msg"></p><div class="pbar" style="width:min(460px,70vw)"><i></i></div><p class="soft">You can leave this page. Just keep the app running.</p></div>`;
-    const poll = tryTo(async () => { now = (await api("matches")).matches.find(x => x.id === id) || now; if (!$("#msg")) return; $("#msg").textContent = now.message; $(".pbar i").style.width = now.progress * 100 + "%"; if (BUSY.includes(now.status) && now.status === m.status) timer = setTimeout(poll, 1200); else now.status === "ready" ? location.hash = `#/m/${id}/review` : route(); });
+    const poll = tryTo(async () => { now = (await api("matches")).matches.find(x => x.id === id) || now; if (!$("#msg")) return; $("#msg").textContent = now.message; $(".pbar i").style.width = now.progress * 100 + "%"; if (BUSY.includes(now.status) && now.status === m.status) timer = setTimeout(poll, 1200); else now.status === "ready" ? location.hash = `#/m/${id}/page` : route(); });
     leave = () => clearTimeout(timer); poll(); return;
   }
   m.corners && setup.step !== id + "/1" ? whoStep(id, s) : pitchStep(id, s);
@@ -547,7 +548,7 @@ const labelAt = (ls, f) => { let r = null; for (const [a, p] of ls || []) if (a 
 
 async function review(id) {
   let s = await api("matches/" + id), m = s.match;
-  if (m.status !== "ready") { location.hash = `#/m/${id}/setup`; return; }
+  if (m.status !== "ready" || !s.has_video) { location.replace(`#/m/${id}/${m.status === "ready" ? "page" : "setup"}`); return; }
   nav(m, "review"); const regulars = await squad().catch(() => []), picked = Object.keys((await api("lineup").catch(() => ({}))).slots || {}).length;
   let tab = s.players.length && s.named && !s.questions.some(q => q.needed) ? "moments" : "people", kind = "shot", open = null, all = false, skipped = new Set(), focus = [], pick = null;
   const parts = {}, person = pid => s.players.find(p => p.id === pid);
@@ -637,12 +638,12 @@ async function review(id) {
   const judge = tryTo(async status => { const e = s.events.find(x => x.id === open); if (!e) return; if (status === "confirmed" && !e.player_id) return toast("Pick who it was first."); s = await api("events/" + e.id, "PATCH", { status }); next(); });
   const addNew = tryTo(async (type, outcome) => { P.v.pause(); const before = new Set(s.events.map(e => e.id)); s = await api(`matches/${id}/events`, "POST", { type, outcome, frame: P.frame, status: "suggested" }); kind = type; tab = "moments"; open = s.events.find(e => !before.has(e.id)).id; focus = []; draw(); $(".moment.open")?.scrollIntoView({ block: "nearest" }); });
   function moments() {
-    const live = s.events.filter(e => e.status !== "rejected"), L = live.filter(e => e.type === kind), wait = L.filter(e => e.status === "suggested" && e.player_id), opts = (v, none) => `<option value="">${none}</option>` + s.players.map(p => `<option value="${p.id}" ${p.id === v ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    const live = s.events.filter(e => e.status !== "rejected"), L = live.filter(e => e.type === kind), wait = L.filter(e => e.status === "suggested" && !e.counted && e.player_id), opts = (v, none) => `<option value="">${none}</option>` + s.players.map(p => `<option value="${p.id}" ${p.id === v ? "selected" : ""}>${esc(p.name)}</option>`).join("");
     const second = e => ({ shot: e.outcome === "goal" ? "Assist" : e.outcome === "saved" ? "Saved by" : null, pass: "To", dribble: "Against", tackle: "Ball won from", interception: "Pass by" })[e.type];
     $("#body").innerHTML = `${s.questions.some(q => q.needed) ? `<p class="small soft" style="margin-bottom:.8rem">${s.questions.filter(q => q.needed).length} name checks left in Who's who. Doing those first means fewer fixes here.</p>` : ""}
       <div class="kinds">${Object.keys(KIND).map(t => `<button data-kind="${t}" class="${t === kind ? "on" : ""}">${KIND[t]}<b>${live.filter(e => e.type === t).length}</b></button>`).join("")}</div>
       <div class="row" style="margin:.9rem 0"><button data-new="${kind}">Add ${/^[io]/.test(kind) ? "an" : "a"} ${KIND[kind].toLowerCase()} at this time</button>${wait.length > 1 && kind !== "shot" ? `<button id="all">Accept all ${wait.length}</button>` : ""}</div>
-      ${L.map(e => `<div class="moment ${e.id === open ? "open" : ""}"><button data-e="${e.id}" aria-expanded="${e.id === open}"><span class="soft">${clock(e.frame, s.fps)}</span><span>${say(e)}</span><span class="tag ${e.status === "confirmed" ? "ok" : ""}">${e.status === "confirmed" ? "Counted" : "Check"}</span></button>
+      ${L.map(e => `<div class="moment ${e.id === open ? "open" : ""}"><button data-e="${e.id}" aria-expanded="${e.id === open}"><span class="soft">${clock(e.frame, s.fps)}</span><span>${say(e)}</span><span class="tag ${e.counted ? "ok" : ""}">${e.counted ? "Counted" : e.player_id ? "Not counted" : "No name"}</span></button>
         ${e.id === open ? `<div class="edit"><label>Player<select data-f="player_id">${opts(e.player_id, "Pick someone")}</select></label>${second(e) ? `<label>${second(e)}<select data-f="player2_id">${opts(e.player2_id, "Nobody")}</select></label>` : "<span></span>"}${RESULT[e.type] ? `<label>Result<select data-f="outcome">${RESULT[e.type].map(([v, t]) => `<option value="${v}" ${v === e.outcome ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}<label>Type<select data-f="type">${Object.entries(KIND).map(([v, t]) => `<option value="${v}" ${v === e.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           ${e.type === "shot" ? `<p class="small soft" style="grid-column:1/-1">xG ${(e.xg || 0).toFixed(2)}. Click the pitch map if the shot spot is wrong.</p>` : ""}<div class="row"><button class="main" data-j="confirmed">Count it</button><button data-j="rejected">Didn't happen</button><button class="plain" id="replay">Watch again</button></div></div>` : ""}</div>`).join("") || `<p class="soft">None found. Add one from the video if it was missed.</p>`}
       <p class="soft small" style="margin-top:1rem">Watching through? Press <kbd>G</kbd> for a goal, <kbd>S</kbd> for a shot, <kbd>P</kbd> pass, <kbd>D</kbd> dribble or <kbd>T</kbd> tackle as it happens, then pick who.<br><kbd>Space</kbd> plays, arrows skip a second, <kbd>Enter</kbd> counts it, <kbd>X</kbd> says it didn't happen.</p>`;
@@ -655,8 +656,8 @@ async function review(id) {
   }
   function draw() {
     if (!$(".tabs")) return;
-    const left = s.questions.filter(q => all || q.needed).length, un = s.events.filter(e => e.status === "suggested").length;
-    $("[data-tab=people]").textContent = `Who's who${left ? ` (${left})` : ""}`; $("[data-tab=moments]").textContent = `Moments${un ? ` (${un})` : ""}`;
+    const left = s.questions.filter(q => all || q.needed).length;
+    $("[data-tab=people]").textContent = `Who's who${left ? ` (${left})` : ""}`; $("[data-tab=moments]").textContent = "All moments";
     $$("[data-tab]").forEach(b => { b.classList.toggle("on", b.dataset.tab === tab); b.onclick = () => { tab = b.dataset.tab; asked = null; focus = []; draw(); }; });
     $$(".track i").forEach(i => i.remove()); for (const e of s.events) if (e.status !== "rejected" && e.type !== "pass") { const i = document.createElement("i"); i.className = (e.type === "shot" ? "shot " : "") + (e.status === "confirmed" ? "done" : ""); i.style.left = 100 * e.frame / m.frames + "%"; i.title = KIND[e.type]; $(".track").append(i); }
     tab === "people" ? people() : moments();
@@ -677,9 +678,67 @@ async function review(id) {
 // ---------- match page ----------
 async function matchPage(id) {
   const [s, d] = await Promise.all([api("matches/" + id), api(`matches/${id}/report`)]);
-  nav(s.match, "page");
-  if (!s.players.length || !d.events.length) { page.innerHTML = `<div class="empty"><h1>No ratings yet</h1><p>${s.players.length ? "Count some moments and the ratings will show up here." : "Name the players first, then go through the moments."}</p><a class="btn main" href="#/m/${id}/review">Go to review</a></div>`; return; }
-  renderReport(page, d, false);
+  s.match.has_video = s.has_video; nav(s.match, "page");
+  if (!s.players.length || !d.events.length) { page.innerHTML = `<div class="empty"><h1>No ratings yet</h1><p>${s.players.length ? "It didn't find anything it could count. You can add moments yourself." : "Name the players first."}</p><a class="btn main" href="#/m/${id}/review">Open review</a></div>`; return; }
+  renderReport(page, d, false, matchTools);
+}
+// the parts of the match page only you see: the score check, fixing a moment, and what to do with the video
+function matchTools(el, d) {
+  const id = d.match.id, by = Object.fromEntries(d.players.map(p => [p.id, p])), name = p => by[p] ? esc(by[p].name) : "Someone", y = page.scrollTop;
+  const again = async () => { const y = page.scrollTop; await matchPage(id); page.scrollTop = y; rail(id); }, act = f => tryTo(async (...a) => { if (await f(...a) !== false) await again(); });
+  const film = e => {
+    const t = e.frame / d.fps; let from = Math.max(0, t - 6), src = `/api/matches/${id}/video`, off = 0;
+    if (!d.has_video) for (const [a, b] of d.clips) { if (t >= a && t <= b) { from = off + Math.max(0, t - 6 - a); src = `/api/matches/${id}/highlights.mp4?play=1`; break; } off += b - a; }
+    const q = $("#ask"), [what, who] = momentText(e, name); q.className = "film"; q.innerHTML = `<video controls autoplay muted src="${src}"></video><div class="row"><b>${what}, ${who} ${clock(e.frame, d.fps)}</b><button>Close</button></div>`;
+    const v = $("video", q); v.currentTime = from; v.ontimeupdate = () => { if (v.currentTime > from + 11) { v.pause(); v.ontimeupdate = null; } };
+    $("button", q).onclick = () => q.close(); q.onclose = () => { v.pause(); v.removeAttribute("src"); v.load(); q.className = ""; q.innerHTML = ""; }; q.showModal();
+  };
+  // pick who scored, who set it up, and what happened. e is empty for a goal that was missed completely
+  const edit = (e, side) => new Promise(ok => {
+    const q = $("#ask"), opts = (v, none) => `<option value="">${none}</option>` + [true, false].map(b => `<optgroup label="${b ? "Bibs" : "Non-bibs"}">${d.players.filter(p => !!p.bib === b).map(p => `<option value="${p.id}" ${p.id === v ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</optgroup>`).join("");
+    const kinds = [["goal", "Goal"], ["saved", "Saved"], ["off", "Missed"], ["own", "Own goal"], ...(e ? [["none", "It didn't happen"]] : [])], now = e ? e.type === "own_goal" ? "own" : e.outcome === "blocked" ? "off" : e.outcome : "goal";
+    q.innerHTML = `<h2>${e ? `Moment at ${clock(e.frame, d.fps)}` : `Add a goal${side == null ? "" : side ? " for the bibs" : " for the non-bibs"}`}</h2><form><div style="margin-top:1rem"><label>What happened<select name="what">${(e ? kinds : kinds.filter(k => k[0] === "goal" || k[0] === "own")).map(([v, t]) => `<option value="${v}" ${v === now ? "selected" : ""}>${t}</option>`).join("")}</select></label><label><span id="l1">Scorer</span><select name="a">${opts(e?.player_id, "Pick someone")}</select></label><label id="second"><span id="l2">Assist</span><select name="b">${opts(e?.player2_id, "Nobody")}</select></label>${e ? "" : `<label>Time in the video, if you know it<input name="t" placeholder="23:10" pattern="\\d{1,3}:\\d{2}"></label>`}</div><div class="row"><button type="button" data-n>Cancel</button><button class="main">Save</button></div></form>`;
+    const f = $("form", q), sync = () => { const w = f.what.value; $("#l1", q).textContent = w === "goal" ? "Scorer" : w === "own" ? "Who scored it" : "Who shot"; $("#l2", q).textContent = w === "saved" ? "Saved by" : "Assist"; $("#second", q).hidden = !["goal", "saved"].includes(w); };
+    f.what.onchange = () => { f.b.value = ""; sync(); }; sync(); let saved = false; $("[data-n]", q).onclick = () => q.close(); q.onclose = () => ok(saved);
+    f.onsubmit = tryTo(async ev => {
+      ev.preventDefault(); const w = f.what.value, a = +f.a.value || null, b = $("#second", q).hidden ? null : +f.b.value || null; if (w !== "none" && !a) return toast("Pick who it was first.");
+      const body = w === "none" ? { status: "rejected" } : { type: w === "own" ? "own_goal" : "shot", outcome: w === "own" ? "good" : w, player_id: a, player2_id: b, status: "confirmed" };
+      if (e) await api("events/" + e.id, "PATCH", body); else { const [mm, ss] = f.t.value.split(":").map(Number); await api(`matches/${id}/events`, "POST", { ...body, frame: f.t.value ? Math.round((mm * 60 + ss) * d.fps) : -1 }); }
+      saved = true; q.close();
+    });
+    q.showModal();
+  });
+  const find = x => [...d.events, ...d.maybe].find(e => e.id === +x);
+  $$("[data-watch]", el).forEach(b => b.onclick = () => film(find(b.dataset.watch))); $$("[data-fix]", el).forEach(b => b.onclick = act(() => edit(find(b.dataset.fix))));
+
+  // ----- does the score add up? -----
+  const [fb, fn] = d.final || [], gap = d.final ? [[true, fb - d.found.bibs], [false, fn - d.found.others]].filter(([, n]) => n) : [], team = b => b ? "bibs" : "non-bibs", s = (n, t) => `${n} ${t}${n === 1 ? "" : "s"}`;
+  const isGoal = e => e.type === "shot" && e.outcome === "goal", forSide = b => d.events.filter(e => (isGoal(e) && e.bib === b) || (e.type === "own_goal" && e.bib === !b));
+  const row = (e, btn, does) => { const a = name(e.player_id); return `<li><span class="soft">${clock(e.frame, d.fps)}</span>${kit(e.bib)}<span class="grow"><b>${e.player_id ? a : "Not sure who"}</b> <span class="soft">${{ goal: "Scored", saved: "Saved", off: "Missed", blocked: "Blocked" }[e.outcome] || "Own goal"}</span></span>${d.has_video && e.frame >= 0 ? `<button data-look="${e.id}">Watch</button>` : "<span></span>"}<button class="main" data-${does}="${e.id}">${btn}</button></li>`; };
+  const part = ([b, n]) => { const near = [...d.events, ...d.maybe].filter(e => e.type === "shot" && e.bib === b && e.outcome !== "goal").sort((x, z) => (z.xg || 0) - (x.xg || 0)).slice(0, 6).sort((x, z) => x.frame - z.frame);
+    return n > 0 ? `<div><h3>${s(n, "goal")} missing for the ${team(b)}</h3><p class="soft small">${near.length ? "Did one of these go in?" : "Nothing else looked close, so add it yourself."}</p><ul class="cand">${near.map(e => row(e, "It went in", "in")).join("")}</ul><button data-hand="${+b}" style="margin-top:.6rem">Add a goal myself</button></div>` : `<div><h3>${s(-n, "goal")} too many for the ${team(b)}</h3><p class="soft small">Which one didn't go in?</p><ul class="cand">${forSide(b).map(e => row(e, "Not a goal", "out")).join("")}</ul></div>`; };
+  const open = d.final || matchTools.fix === id;      // it works the score out itself, this is only for putting it right
+  $("#score", el).innerHTML = open ? `<section class="panel finals"><form><b class="${d.final && !gap.length ? "good" : ""}">${d.final ? gap.length ? "The goals don't match your score yet" : "The goals match your score" : "What was the real score?"}</b><span class="row" style="flex-wrap:nowrap">${kit(true)}<input name="b" type="number" min="0" max="99" value="${fb ?? d.found.bibs}" aria-label="Bibs' goals" required><input name="n" type="number" min="0" max="99" value="${fn ?? d.found.others}" aria-label="Non-bibs' goals" required>${kit(false)}</span><button class="${d.final ? "" : "main"}">${d.final ? "Change" : "Fix it"}</button><button type="button" class="plain" id="ownscore">${d.final ? "Use the score it worked out" : "Cancel"}</button></form>${gap.map(part).join("")}</section>`
+    : `<p class="wrong"><button class="plain small" id="fixscore">Score wrong?</button></p>`;
+  if ($("#fixscore")) $("#fixscore").onclick = () => { matchTools.fix = id; matchTools(el, d); $("#score input").select(); };
+  if ($("#ownscore")) $("#ownscore").onclick = act(() => { matchTools.fix = null; return d.final ? api("matches/" + id, "PATCH", { final: null }) : null; });
+  if (open) $("#score form", el).onsubmit = act(e => { e.preventDefault(); return api("matches/" + id, "PATCH", { final: [+e.target.b.value, +e.target.n.value] }); });
+  $$("[data-look]", el).forEach(b => b.onclick = () => film(find(b.dataset.look)));
+  $$("[data-in]", el).forEach(b => b.onclick = act(() => edit({ ...find(b.dataset.in), outcome: "goal", player2_id: null })));
+  $$("[data-out]", el).forEach(b => b.onclick = act(() => { const e = find(b.dataset.out); return api("events/" + e.id, "PATCH", e.type === "own_goal" ? { status: "rejected" } : { outcome: "off", player2_id: null }); }));
+  $$("[data-hand]", el).forEach(b => b.onclick = act(() => edit(null, b.dataset.hand === "1")));
+
+  // ----- the video -----
+  const size = d.size > 1e9 ? (d.size / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(d.size / 1e6)) + " MB";
+  $("#store", el).innerHTML = `<section class="panel"><h2>The video</h2><div class="cols"><div><h3 style="margin-top:.9rem">YouTube</h3>${d.youtube ? `<p class="soft small">Linked. Key moments on the page you share open it at the right second.</p><div class="row"><a class="btn" target="_blank" href="https://youtu.be/${d.youtube}">Open it</a><button class="plain" id="unlink">Remove the link</button></div>`
+      : `<p class="soft small">Upload your original video, set it to Unlisted so only people with the link can see it, then paste the link here. YouTube needs a verified phone number for anything over 15 minutes.</p><form><input name="link" placeholder="https://youtu.be/..." aria-label="YouTube link" required><button>Link it</button><a class="btn" target="_blank" href="https://www.youtube.com/upload">Open YouTube</a></form>`}</div>
+    <div><h3 style="margin-top:.9rem">Storage</h3>${d.has_video ? `<p class="soft small">CageScore's copy takes up ${size}. Delete it when you're happy with the match. The stats, ratings${d.reel ? " and a highlights video" : ""} stay.</p><div class="row"><button id="drop">Delete the video</button></div>` : `<p class="soft small">The full video's been deleted. The stats${d.clips.length ? " and highlights" : ""} are kept.</p>`}</div></div></section>`;
+  if ($("#store form")) $("#store form").onsubmit = act(e => { e.preventDefault(); return api("matches/" + id, "PATCH", { youtube: e.target.link.value }); });
+  if ($("#unlink")) $("#unlink").onclick = act(() => api("matches/" + id, "PATCH", { youtube: null }));
+  if ($("#drop")) $("#drop").onclick = act(async e => {
+    const b = e.currentTarget; if (!await ask("Delete the video?", `This frees ${size}. The stats and ratings stay${d.reel ? ", and it saves the highlights first" : ""}. You won't be able to track this match again or watch it all here. The file you added it from isn't touched.`, "Delete the video", true)) return false;
+    b.disabled = true; b.textContent = d.reel ? "Saving the highlights first" : "Deleting"; try { await api(`matches/${id}/video`, "DELETE"); } catch (x) { b.disabled = false; b.textContent = "Delete the video"; throw x; } toast(`Freed ${size}.`);
+  });
 }
 
 async function route() {

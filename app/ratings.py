@@ -1,5 +1,7 @@
 """Player ratings: everyone starts on 6.0 and moves with what they do."""
 
+import math
+
 START, LOW, HIGH = 6.0, 3.0, 10.0
 
 POINTS = {
@@ -8,8 +10,17 @@ POINTS = {
     "lost_ball": -0.1, "missed": -0.3, "error": -0.7, "own_goal": -0.7, "conceded": -0.2,
 }
 SITTER = .35         # xG from which not scoring costs you
-VERSION = 2          # goes up when the points change, so saved season ratings get worked out again
+VERSION = 3          # goes up when the points change, so saved season ratings get worked out again
 STATS = list(POINTS) + ["shots"]
+# These add up fast over an hour and some get counted wrong, so together they can
+# only ever move a rating by about this much. Goals, assists and saves decide it.
+SMALL = ("dribble", "tackle", "interception", "pass", "bad_pass", "lost_ball")
+MOST = 1.2
+
+
+def small_scale(st):
+    total = sum(st[k] * POINTS[k] for k in SMALL)
+    return MOST * math.tanh(total / MOST) / total if abs(total) > 1e-9 else 1.0
 
 
 def goal_scale(total_goals):
@@ -39,9 +50,10 @@ def rate(events, players, keeper_at=lambda bib, frame: None):
             if o == "goal":
                 add(a, "goal")
                 add(b, "assist")
-                if a in bib:
-                    score[bib[a]] += 1
-                    add(keeper_at(not bib[a], e["frame"]), "conceded")
+                side = bib.get(a, e.get("bib"))          # nobody named yet still counts for the team
+                if side is not None:
+                    score[side] += 1
+                    add(keeper_at(not side, e["frame"]), "conceded")
             else:
                 if o == "saved":
                     add(a, "on_target")
@@ -69,7 +81,8 @@ def rate(events, players, keeper_at=lambda bib, frame: None):
     scale = goal_scale(sum(score.values()))
     out = {}
     for pid, st in s.items():
-        r = START + sum(st[k] * v * (scale if k in ("goal", "assist", "conceded") else 1)
+        small = small_scale(st)
+        r = START + sum(st[k] * v * (scale if k in ("goal", "assist", "conceded") else small if k in SMALL else 1)
                         for k, v in POINTS.items())
         out[pid] = {**st, "xg": round(st["xg"], 2), "rating": round(min(HIGH, max(LOW, r)), 1), "raw": r}
     return out, {"bibs": score[True], "others": score[False]}
@@ -82,7 +95,7 @@ WORDS = {"goal": "Goals", "assist": "Assists", "on_target": "Shots saved", "drib
 
 def explain(st, total_goals):
     """Why a rating is what it is: [{name, count, points}], biggest first."""
-    scale = goal_scale(total_goals)
-    out = [{"name": WORDS[k], "count": st[k], "points": round(st[k] * v * (scale if k in ("goal", "assist", "conceded") else 1), 2)}
+    scale, small = goal_scale(total_goals), small_scale(st)
+    out = [{"name": WORDS[k], "count": st[k], "points": round(st[k] * v * (scale if k in ("goal", "assist", "conceded") else small if k in SMALL else 1), 2)}
            for k, v in POINTS.items() if st[k]]
     return sorted(out, key=lambda p: -abs(p["points"]))

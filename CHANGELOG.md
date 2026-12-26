@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+- The score, scorers, assists, times and ratings show as soon as tracking finishes. Nothing needs checking first
+- A ball lying in the net counts as a goal, even when the shot itself was hidden
+- If the score's wrong, put in the right one and it shows the likeliest clips for the goals that don't add up
+- Key moments on the match page: goals with assists, saves and big misses. Each can be watched or changed there
+- Delete the video and keep the stats, ratings and a highlights video
+- Or link the match on YouTube, and key moments on the shared page open it at the right second
+- Dribbles, tackles and passes can only move a rating so far, so goals, assists and saves decide it
+- Interceptions only count if they're checked, because most of the ones it finds are wrong
+- The demo match no longer counts towards the season
+
 ## 1.5.0
 
 - Set up a game before it's played: date, kick-off, location and teams. It waits on the home page with a countdown

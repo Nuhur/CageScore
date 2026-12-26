@@ -1,6 +1,7 @@
 """The web server: serves the pages and the data behind them."""
 import json
 import math
+import re
 import shutil
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -46,6 +47,7 @@ def match(mid):
     m["corners"] = json.loads(m["corners"]) if m["corners"] else None
     m["bib_lab"] = json.loads(m["bib_lab"]) if m["bib_lab"] else None
     m["cast"] = cast.read(m)
+    m["final"] = json.loads(m["final"]) if m["final"] else None
     return m
 
 
@@ -63,7 +65,7 @@ def outline(m):
 def state(mid):
     m = match(mid)
     players = db.rows("select * from players where match_id=? order by bib desc, number, id", mid)
-    out = {"match": m, "players": players, "events": [], "keepers": [], "labels": {}, "questions": [], "bibs": {}, "fps": config.FPS}
+    out = {"match": m, "players": players, "events": [], "keepers": [], "labels": {}, "questions": [], "bibs": {}, "fps": config.FPS, "has_video": pipeline.video(mid).exists()}
     if m["corners"] and m["h"]:
         try:
             out["outline"] = outline(m)
@@ -104,9 +106,9 @@ def state(mid):
             goal = m["length"] if direction(side, e["frame"], m["bibs_attack"], m["switch_frame"]) > 0 else 0
             e["goal_x"] = goal
             e["xg"] = round(xg.xg(e["x"], e["y"], goal, m["width"], m["goal_width"]), 3)
-    # ratings only need names for people in a moment, so ask about those first.
-    # A pass is worth 0.02, so passes alone are not worth a question.
-    live = [e for e in ev if e["status"] != "rejected" and not e["edited"] and e["type"] != "pass"]
+        e["counted"] = counts(e)
+    # only goals and saves are worth a question. The small stuff barely moves a rating
+    live = [e for e in ev if e["status"] != "rejected" and not e["edited"] and e["type"] == "shot" and e["outcome"] in ("goal", "saved")]
     blank = {t for e in live for t, p in ((e["track"], e["player_id"]), (e["track2"], e["player2_id"])) if t and not p}
     for q in qs:
         q["needed"] = q["track"] in blank if q["kind"] == "who" else any(
@@ -118,13 +120,27 @@ def state(mid):
     # kept so the matches list doesn't have to open every match
     stats, score = rate(out)
     best = sorted(({"name": p["name"], "bib": bool(p["bib"]), **stats[p["id"]]} for p in players), key=lambda p: -p["raw"])
-    db.update("matches", mid, summary=json.dumps({"score": score, "players": best, "counted": sum(e["status"] == "confirmed" for e in ev)}))
+    db.update("matches", mid, summary=json.dumps({"score": score, "players": best, "counted": sum(e["counted"] for e in ev)}))
     return out
 
 
+# Counted without being checked. Interceptions are left out, most of the ones it finds are wrong.
+AUTO = ("shot", "pass", "dribble", "tackle")
+
+
+def counts(e):
+    if e["status"] == "suggested":
+        # a goal counts for the team and a save for the keeper even if nobody knows who hit it
+        return e["type"] in AUTO and bool(e["player_id"] or (e["type"] == "shot" and (e["outcome"] == "goal" and e["bib"] is not None or e["outcome"] == "saved" and e["player2_id"])))
+    return e["status"] == "confirmed"
+
+
 def rate(s):
-    ok = [e for e in s["events"] if e["status"] == "confirmed"]
-    return ratings.rate(ok, s["players"], lambda b, f: keepers.at(s["keepers"], b, f))
+    ok = [e for e in s["events"] if e["counted"]]
+    stats, score = ratings.rate(ok, s["players"], lambda b, f: keepers.at(s["keepers"], b, f))
+    s["found"] = score
+    final = s["match"]["final"]                    # the score you typed in always wins
+    return stats, {"bibs": final[0], "others": final[1]} if final else score
 
 
 # ---------- app ----------
@@ -162,7 +178,7 @@ def matches():
         m["score"] = r["score"]
         m["best"] = r["players"][0] if r["counted"] and r["players"] else None
         m["top"] = r["players"][:5] if m["best"] else []
-        if not m["best"]:
+        if not m["best"] or m["detector"] == "demo":      # made-up players don't belong in the season
             continue
         for p in r["players"]:
             t = table.setdefault(p["name"].strip().lower(), {"name": p["name"], "games": 0, "total": 0, "goals": 0, "assists": 0, "best": 0, "motm": 0, "history": []})
@@ -254,15 +270,30 @@ def delete_match(mid: int):
     return {"ok": True}
 
 
+def youtube_id(link):
+    found = re.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|studio\.youtube\.com/video/)([\w-]{11})(?![\w-])", str(link))
+    if not found:
+        raise HTTPException(400, "That doesn't look like a YouTube link. Copy it from the Share button.")
+    return found[1]
+
+
 @app.patch("/api/matches/{mid}")
 def edit_match(mid: int, b: dict = Body(...)):
     m = match(mid)
     allowed = {"name", "played", "corners", "bibs_attack", "switch_frame", "start_frame", "end_frame",
-               "length", "width", "goal_width", "view", "kickoff", "filmed", "cast", "place"}
+               "length", "width", "goal_width", "view", "kickoff", "filmed", "cast", "place", "final", "youtube"}
     b = {k: v for k, v in b.items() if k in allowed}
     for k in ("kickoff", "filmed"):
         if b.get(k):
             b[k] = when(b[k])
+    if b.get("final") is not None:
+        f = b["final"]
+        if not (isinstance(f, list) and len(f) == 2 and all(type(v) is int and 0 <= v <= 99 for v in f)):
+            raise HTTPException(400, "Type both scores as whole numbers.")
+    if b.get("youtube"):
+        b["youtube"] = youtube_id(b["youtube"])
+    if {"final"} & b.keys():
+        b["summary"] = None
     if b.get("kickoff"):
         b["played"] = b["kickoff"][:10]
         if m["kickoff"] and m["name"] == f"{datetime.fromisoformat(m['kickoff']):%A}'s game":
@@ -475,7 +506,7 @@ def add_event(mid: int, b: dict = Body(...)):
     f, pid = int(b["frame"]), b.get("player_id")
     x, y = b.get("x"), b.get("y")
     d = pipeline.load(mid)
-    if x is None and d:
+    if x is None and d and f >= 0:            # -1 means they don't know when it was, so no keeper gets the blame
         i = min(range(len(d["samples"])), key=lambda i: abs(d["samples"][i][0] - f))
         labels = state(mid)["labels"]
         for q in d["samples"][i][1]:
@@ -684,8 +715,9 @@ def use_lineup(mid: int):
 def report(mid):
     s = state(mid)
     m, d = s["match"], pipeline.load(mid)
-    ev = [e for e in s["events"] if e["status"] == "confirmed"]
+    ev = [e for e in s["events"] if e["counted"]]
     stats, score = rate(s)
+    kept = pipeline.folder(mid) / "highlights.json"
     end = d["samples"][-1][0] if d else 0
     goal_time = keepers.seconds(s["keepers"], end, config.FPS)
     L, W = m["length"], m["width"]
@@ -715,7 +747,10 @@ def report(mid):
     players.sort(key=lambda p: -p["raw"])
     return {"match": {k: m[k] for k in ("id", "name", "played", "length", "width", "goal_width")},
             "score": score, "players": players, "events": ev, "awards": talk.awards(players), "reel": bool(talk.reel(ev, config.FPS)), "fps": config.FPS,
-            "waiting": sum(e["status"] == "suggested" for e in s["events"])}
+            "maybe": [e for e in s["events"] if e["type"] == "shot" and e["status"] != "rejected" and not e["counted"]],
+            "found": s["found"], "final": m["final"], "youtube": m["youtube"], "has_video": s["has_video"],
+            "size": sum(p.stat().st_size for p in pipeline.video_files(mid)),
+            "clips": json.loads(kept.read_text()) if kept.exists() else [], "checks": sum(q.get("needed", False) for q in s["questions"])}
 
 
 @app.get("/api/matches/{mid}/report")
@@ -725,7 +760,9 @@ def get_report(mid: int):
 
 @app.post("/api/matches/{mid}/highlights")
 def make_highlights(mid: int):
-    clips = talk.reel([e for e in state(mid)["events"] if e["status"] == "confirmed"], config.FPS)
+    if not pipeline.video(mid).exists() and (pipeline.folder(mid) / "highlights.mp4").exists():
+        return {"clips": 0}                        # the match video is gone, so what was cut before is what there is
+    clips = talk.reel([e for e in state(mid)["events"] if e["counted"]], config.FPS)
     if not clips or not pipeline.video(mid).exists():
         raise HTTPException(400, "Count a goal or a good chance first.")
     try:
@@ -735,13 +772,31 @@ def make_highlights(mid: int):
     return {"clips": len(clips)}
 
 
+@app.delete("/api/matches/{mid}/video")
+def drop_video(mid: int):
+    """Frees the space. Stats, ratings and a highlights video stay."""
+    if match(mid)["status"] != "ready":
+        raise HTTPException(409, "Track the match first, or there'd be no stats to keep.")
+    if not pipeline.video(mid).exists():
+        raise HTTPException(404, "The video's already gone.")
+    s = state(mid)
+    if talk.reel([e for e in s["events"] if e["counted"]], config.FPS):
+        make_highlights(mid)                       # stops here if it fails, before anything is deleted
+    try:
+        for p in pipeline.video_files(mid):
+            p.unlink()
+    except PermissionError:
+        raise HTTPException(409, "The video's still open somewhere. Close it and try again.")
+    return report(mid)
+
+
 @app.get("/api/matches/{mid}/highlights.mp4")
-def get_highlights(mid: int):
+def get_highlights(mid: int, play: bool = False):
     f = pipeline.folder(match(mid)["id"]) / "highlights.mp4"
     if not f.exists():
         raise HTTPException(404, "No highlights yet.")
     name = "".join(c for c in match(mid)["name"] if c.isalnum() or c in " -_").strip() or "match"
-    return FileResponse(f, media_type="video/mp4", filename=f"{name} highlights.mp4")
+    return FileResponse(f, media_type="video/mp4", **({} if play else {"filename": f"{name} highlights.mp4"}))
 
 
 @app.get("/api/matches/{mid}/report.html")

@@ -252,3 +252,25 @@ def test_says_which_dot_is_wrong():
     marks = {k: list(FLAT[k]) for k in ("corner_far_left", "corner_far_right", "corner_near_left", "corner_near_right", "half_far", "half_near")}
     marks["half_far"] = [marks["half_far"][0] + 90, marks["half_far"][1] + 60]
     assert odd_one(marks, L, W, G) == "half_far"
+
+
+def test_small_things_cannot_run_away_with_a_rating():
+    ps = [{"id": 1, "bib": True}, {"id": 2, "bib": False}]
+    ev = [{"type": "dribble", "outcome": "good", "player_id": 1, "frame": i} for i in range(40)]
+    ev += [{"type": "shot", "outcome": "goal", "player_id": 2, "frame": i} for i in range(2)]
+    out, _ = ratings.rate(ev, ps)
+    assert out[1]["rating"] <= 7.2 < out[2]["rating"] and out[1]["rating"] > 7
+    assert abs(6 + sum(w["points"] for w in ratings.explain(out[1], 2)) - out[1]["raw"]) < .02
+
+
+def test_a_ball_lying_in_the_net_is_a_goal():
+    P = Pitch(FLAT, L, W, G)
+    dots = [(1, 28.0, 12.0), (2, 20.0, 12.0), (9, 34.0, 15.0)]
+    samples = [(i * 2, dots) for i in range(120)]
+    ball = np.full((120, 2), np.nan)
+    ball[5:20] = [28.0, 12.3]                       # on player 1's feet, then hidden
+    ball[50:70] = [36.8, 12.5]
+    go = lambda b: [e for e in events.suggest(samples, b, ~np.isnan(b[:, 0]), {1: True, 2: True, 9: False}, P, 12.5) if e["type"] == "shot"]
+    assert [(e["track"], e["outcome"]) for e in go(ball)] == [(1, "goal")]
+    ball[50:70] = [36.8, 16.5]                      # past the post
+    assert go(ball) == []

@@ -44,7 +44,7 @@ def reel(events, fps, before=6, after=4, most=20):
     """Start and end times in seconds of the moments worth watching again: every
     goal, then the best chances up to `most`. Overlapping ones become one clip."""
     goal = lambda e: e["type"] == "own_goal" or e["outcome"] == "goal"
-    shots = [e for e in events if e["type"] in ("shot", "own_goal")]
+    shots = [e for e in events if e["type"] in ("shot", "own_goal") and e["frame"] >= 0]
     rest = sorted((e for e in shots if not goal(e) and (e["outcome"] == "saved" or (e.get("xg") or 0) >= .2)), key=lambda e: -(e.get("xg") or 0))
     goals = [e for e in shots if goal(e)]
     out = []

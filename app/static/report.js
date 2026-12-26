@@ -1,6 +1,6 @@
 // The match page. Also gets copied into the shareable file, so it stands alone.
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
-const clock = (f, fps) => { const s = Math.floor(f / fps); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const clock = (f, fps) => { if (f < 0) return ""; const s = Math.floor(f / fps); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 // 6.0 is where everyone starts, so it's a neutral grey rather than a warning colour
 const rateColour = r => r >= 9 ? "#3b6cf0" : r >= 8 ? "#0b8577" : r >= 7 ? "#25843f" : r >= 6.5 ? "#e0b13a" : r >= 6 ? "#5a6b7d" : "#cf3f3f";
 const rate = r => `<span class="rate ${r >= 6.5 && r < 7 ? "dark" : ""}" style="background:${rateColour(r)}">${r.toFixed(1)}</span>`;
@@ -59,7 +59,12 @@ async function sharePicture(d) {
   catch { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${d.match.name.replace(/[^\w -]/g, "") || "match"}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return false; }
 }
 
-function renderReport(el, d, shared) {
+// what a key moment says
+function momentText(e, name) {
+  const a = name(e.player_id), b = e.player2_id ? name(e.player2_id) : "";
+  return e.type === "own_goal" ? ["Own goal", a, ""] : e.outcome === "goal" ? ["Goal", a, b ? `Assist ${b}` : ""] : e.outcome === "saved" ? ["Save", b || "Keeper", e.player_id ? `from ${a}` : ""] : [(e.xg || 0) >= .35 ? "Big miss" : "Shot", a, e.outcome === "off" ? "Off target" : "Blocked"];
+}
+function renderReport(el, d, shared, tools) {
   const { length: L, width: W, goal_width: G } = d.match, k = L / 36;
   const byId = Object.fromEntries(d.players.map(p => [p.id, p])), best = d.players[0];
   let view = "ratings", who = best?.id;
@@ -107,19 +112,27 @@ function renderReport(el, d, shared) {
 
   const talk = d.awards?.length ? `<section class="panel talk"><div class="row between"><h2>Highlights</h2>${shared || !d.reel ? "" : `<button id="reel">Save highlights video</button>`}</div><div>${d.awards.map(a => `<button class="${a.kind}" data-p="${a.player_id}">${face(byId[a.player_id])}<span><b>${a.title}</b>${name(a.player_id)}</span><span class="soft small">${a.line}</span></button>`).join("")}</div></section>` : "";
 
+  const KEY = [["goals", "Goals"], ["saves", "Saves"], ["misses", "Big misses"]], isGoal = e => e.type === "own_goal" || (e.type === "shot" && e.outcome === "goal");
+  const inKind = { goals: isGoal, saves: e => e.type === "shot" && e.outcome === "saved", misses: e => e.type === "shot" && (e.outcome === "off" || e.outcome === "blocked") && (e.xg || 0) >= .35 };
+  let kind = "goals";
+  const watch = e => e.frame >= 0 && (d.youtube || (!shared && (d.has_video || d.clips.some(([a, b]) => e.frame / d.fps >= a && e.frame / d.fps <= b))));
+  const moments = () => { const list = d.events.filter(inKind[kind]); return `<section class="panel key"><div class="row between"><h2>Key moments</h2><div class="seg">${KEY.map(([k, t]) => `<button data-kind="${k}" class="${k === kind ? "on" : ""}" aria-pressed="${k === kind}">${t} ${d.events.filter(inKind[k]).length}</button>`).join("")}</div></div>
+      ${list.length ? `<ul>${list.map(e => { const [t, a, more] = momentText(e, name), at = Math.max(0, Math.floor(e.frame / d.fps) - 6), side = isGoal(e) && e.type === "own_goal" ? !e.bib : e.outcome === "saved" ? !e.bib : e.bib; return `<li><span class="soft">${clock(e.frame, d.fps)}</span>${kit(side)}<span class="grow">${e.player_id ? `<b>${a}</b>` : isGoal(e) ? `<b class="bad">Who scored?</b>` : `<b>${a}</b>`} <span class="soft">${more}</span></span>${!watch(e) ? "" : d.youtube && (shared || !d.has_video) ? `<a class="btn" target="_blank" rel="noopener" href="https://youtu.be/${d.youtube}?t=${at}">Watch</a>` : `<button data-watch="${e.id}">Watch</button>`}${shared ? "" : `<button class="plain" data-fix="${e.id}">${e.player_id ? "Change" : "Pick"}</button>`}</li>`; }).join("")}</ul>` : `<p class="soft small" style="margin-top:.7rem">None in this match.</p>`}</section>`; };
+
   function draw(focus) {
     const pad = k * 1.3;
     el.innerHTML = `<div class="rep">
       <section class="top mesh"><span class="soft">${esc(d.match.name)}, ${niceDate(d.match.played)}</span>
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${d.score.bibs}<span class="soft" style="font-weight:400"> : </span>${d.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
         <div class="goals"><p>${goals(true)}</p><span></span><p>${goals(false)}</p></div>
-        ${!shared && d.waiting ? `<p class="small soft" style="margin:1rem auto 0">${d.waiting} suggested moments aren't counted yet. <a href="#/m/${d.match.id}/review" style="color:var(--link);font-weight:600">Go through them</a></p>` : ""}</section>
+        </section>${shared ? "" : `<div id="score"></div>`}
       <div class="body"><section class="panel"><div class="row between" style="margin-bottom:.9rem"><div class="seg">${[["ratings", "Ratings"], ["shots", "Shot map"], ["heat", "Heatmap"]].map(([v, t]) => `<button data-v="${v}" class="${view === v ? "on" : ""}" aria-pressed="${view === v}">${t}</button>`).join("")}</div>${shared ? "" : `<span class="row"><button id="pic">Copy picture</button><a class="btn" href="/api/matches/${d.match.id}/report.html" download>Share page</a></span>`}</div>
         <svg class="pitch" viewBox="${-pad} ${-pad} ${L + 2 * pad} ${W + 2 * pad}" role="group" aria-label="Pitch">${pitchLines(L, W, G)}${marks()}</svg><p class="soft small" style="margin-top:.7rem">${key()}</p></section>
         <div class="stack"><section class="panel card">${card(byId[who])}</section><section class="panel"><h2>Bibs v non-bibs</h2><div class="cmp small">${compare}</div></section></div></div>
-      ${talk}
+      ${moments()}${talk}${shared ? "" : `<div id="store"></div>`}
       <section class="scroll panel"><table><thead><tr><th>Player</th><th>Rating</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>
       ${d.players.map(p => `<tr class="go" data-p="${p.id}"><td><span class="row" style="flex-wrap:nowrap">${chip(p)}<b style="font-weight:600">${esc(p.name)}</b></span></td><td>${rate(p.rating)}</td>${cols.map(([c]) => `<td class="${p[c] ? "" : "soft"}">${c === "xg" ? p.xg.toFixed(2) : p[c] || "0"}</td>`).join("")}</tr>`).join("")}</tbody></table></section></div>`;
+    el.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { kind = b.dataset.kind; draw(`[data-kind=${kind}]`); }); tools?.(el, d);
     el.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(`[data-v=${view}]`); });
     el.querySelectorAll("[data-p]").forEach(b => { b.onclick = () => { who = +b.dataset.p; draw(`g[data-p="${who}"]`); }; b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); b.onclick(); } }; });
     if (el.querySelector("#pic")) el.querySelector("#pic").onclick = async e => { const b = e.currentTarget; b.disabled = true; b.textContent = await sharePicture(d) ? "Copied, paste it in the chat" : "Saved as a picture"; setTimeout(() => { b.disabled = false; b.textContent = "Copy picture"; }, 3500); };

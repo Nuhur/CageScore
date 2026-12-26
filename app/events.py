@@ -4,7 +4,7 @@ Step 1: work out who is on the ball in every sample.
 Step 2: turn that into spells (player A had it, then player B had it).
 Step 3: the change from one spell to the next is a pass, interception, tackle
         or shot. Dribbles are looked for inside a spell.
-Everything here is a suggestion that a person confirms.
+Anything can be put right by hand afterwards.
 """
 import numpy as np
 
@@ -185,4 +185,33 @@ def suggest(samples, ball, seen, bibs, pitch, rate, bibs_attack="right", switch_
         end = finish(i, gx, s, side, nxt)
         if end:
             add("shot", i, min(near)[1], end[1], end[0], .5)
+    # A ball lying in the net is a goal, even if the shot itself was hidden
+    def in_net(i):
+        x, y = ball[i]
+        return seen[i] and abs(y - W / 2) < G / 2 + .3 and (L + .25 < x < L + 2.4 or -2.4 < x < -.25)
+    last = -10 ** 9
+    for i in range(len(ball)):
+        if (i - last) / rate < 8 or not in_net(i):
+            continue
+        soon = [j for j in range(i, min(len(ball), i + int(2.5 * rate))) if in_net(j) and (ball[j][0] > 0) == (ball[i][0] > 0)]
+        if len(soon) < 3:
+            continue
+        last, s = i, 1 if ball[i][0] > 0 else -1
+        side = direction(True, samples[i][0], bibs_attack, switch_frame) == s
+        near = [e for e in ev if e["type"] == "shot" and -1 < (samples[i][0] - e["frame"]) / (samples[1][0] - samples[0][0]) / rate < 4 and bibs[e["track"]] == side]
+        if near:
+            if near[-1]["outcome"] != "goal":
+                near[-1].update(outcome="goal", track2=None)
+            continue
+        had = next((q for q in reversed(S) if q[1] <= i and (i - q[2]) / rate < 5 and bibs[q[0]] == side), None)
+        if had:
+            at, who = min(i, had[2]), had[0]
+        else:                                     # nobody seen on it, so the attacker nearest that goal is the best guess
+            at = max(0, i - int(rate))
+            near = [(float(np.hypot(x - (L if s > 0 else 0), y - W / 2)), t) for t, (x, y) in pos[at].items() if bibs[t] == side]
+            if not near:
+                continue
+            who = min(near)[1]
+        helper = next((e["track"] for e in reversed(ev) if e["type"] == "pass" and e["track2"] == who and 0 <= samples[at][0] - e["frame"] < 8 * rate * (samples[1][0] - samples[0][0])), None)
+        add("shot", at, who, helper, "goal", .6)
     return sorted(ev, key=lambda e: e["frame"])
