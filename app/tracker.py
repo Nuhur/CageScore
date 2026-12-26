@@ -130,26 +130,74 @@ class Tracker:
 
 
 class BallTracker:
-    """Picks the most believable ball each frame and fills short gaps."""
+    """Keeps every spot that might be the ball, then finds the best path through
+    the whole match. A lone bright spot can't beat a run of spots that move the
+    way a ball does, and anything that sits still for ages is not the match ball.
+    """
+    GAP = 1.0          # seconds the ball can be out of sight and still be one path
+    START = 1.1        # what a new path costs, so stray spots aren't worth it
+    KEEP = 6           # spots remembered per frame
 
-    def __init__(self, max_speed=32):
-        self.points, self.max_speed = [], max_speed
+    def __init__(self, max_speed=36, noise=None):
+        self.max_speed, self.noise = max_speed, noise or (lambda xy: np.full((len(xy), 2), .2))
+        self.seen, self._points = [], None
 
     def add(self, i, t, xys, confs):
-        best, best_cost = None, 1e9
-        last = self.points[-1] if self.points else None
-        for xy, c in zip(xys, confs):
-            cost = -2 * c
-            if last:
-                dt = t - last[1]
-                d = float(np.hypot(*(np.asarray(xy) - last[2])))
-                if dt < 1.0 and d > self.max_speed * dt + 1:
-                    continue
-                cost += .15 * d / (1 + dt)
-            if cost < best_cost:
-                best, best_cost = np.asarray(xy, float), cost
-        if best is not None:
-            self.points.append((i, t, best))
+        xys, confs = np.asarray(xys, float).reshape(-1, 2), np.asarray(confs, float).reshape(-1)
+        if len(xys):
+            k = np.argsort(-confs)[:self.KEEP]
+            self.seen.append((i, t, xys[k], confs[k], self.noise(xys[k]).max(1)))
+            self._points = None
+
+    def _still(self):
+        """How much of the match something was found in the same half metre."""
+        from collections import Counter
+        cell = lambda xy: [tuple(c) for c in np.round(xy * 2).astype(int)]
+        count = Counter(c for _, _, xy, _, _ in self.seen for c in set(cell(xy)))
+        n = max(len(self.seen), 1)
+        return [np.array([count[c] / n if count[c] > 40 else 0 for c in cell(xy)]) for _, _, xy, _, _ in self.seen]
+
+    @property
+    def points(self):
+        if self._points is None:
+            self._points = self._solve()
+        return self._points
+
+    def _solve(self):
+        best, back = [], []
+        for k, ((i, t, xy, c, fuzz), still) in enumerate(zip(self.seen, self._still())):
+            worth = 1.3 * c - np.minimum(still * 12, 1.5)
+            top, frm = np.full(len(xy), -self.START), [None] * len(xy)
+            for j in range(k - 1, -1, -1):
+                _, t0, xy0, _, fuzz0 = self.seen[j]
+                dt = t - t0
+                if dt > self.GAP:
+                    break
+                d = np.maximum(0, np.hypot(*(xy[:, None] - xy0[None]).transpose(2, 0, 1)) - 1.2 * (fuzz[:, None] + fuzz0[None]))
+                v = best[j][None] - .035 * d / (.3 + dt) - .5 * max(0, dt - .09)
+                v[d > self.max_speed * dt + .5] = -1e9
+                m = v.argmax(1)
+                for a in np.nonzero(v[np.arange(len(m)), m] > top)[0]:
+                    top[a], frm[a] = v[a, m[a]], (j, int(m[a]))
+            best.append(top + worth)
+            back.append(frm)
+        # take whole paths, best ending first, never two at the same moment
+        out, busy, used = {}, np.zeros(len(self.seen), bool), set()
+        for k, a in sorted(((k, a) for k in range(len(best)) for a in range(len(best[k])) if best[k][a] > 0), key=lambda e: -best[e[0]][e[1]]):
+            path, at = [], (k, a)
+            while at is not None and at not in used and not busy[at[0]]:
+                path.append(at)
+                at = back[at[0]][at[1]]
+            if len(path) < 3 or (at is not None and len(path) < 6):
+                continue
+            lo, hi = path[-1][0], path[0][0]
+            if busy[lo:hi + 1].any():
+                continue
+            busy[lo:hi + 1] = True
+            used.update(path)
+            for p, q in path:
+                out[p] = q
+        return [(self.seen[p][0], self.seen[p][1], self.seen[p][2][q]) for p, q in sorted(out.items())]
 
     def filled(self, n, max_gap):
         """Array n x 2 of ball positions, NaN where it is truly unknown."""

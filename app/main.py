@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, identity, keepers, pipeline, ratings, teams, xg
+from . import config, db, identity, keepers, pipeline, ratings, talk, teams, xg
 from .events import direction
 from .pitch import Pitch
 from .version import NAME, VERSION
@@ -174,7 +174,7 @@ def new_match(b: dict = Body(...)):
         raise HTTPException(400, "Those pitch sizes don't look right. Use metres.")
     return {"id": db.insert("matches", name=(b.get("name") or "Match").strip()[:80],
                             played=b.get("played") or str(date.today()), length=L, width=W, goal_width=G,
-                            view="side" if b.get("view") == "side" else "end")}
+                            view=b["view"] if b.get("view") in ("side", "corner") else "end")}
 
 
 @app.put("/api/matches/{mid}/video")
@@ -455,13 +455,34 @@ def report(mid):
                         "spot": [spot[p["id"]][0] / n, spot[p["id"]][1] / n] if n else None})
     players.sort(key=lambda p: -p["raw"])
     return {"match": {k: m[k] for k in ("id", "name", "played", "length", "width", "goal_width")},
-            "score": score, "players": players, "events": ev, "fps": config.FPS,
+            "score": score, "players": players, "events": ev, "awards": talk.awards(players), "reel": bool(talk.reel(ev, config.FPS)), "fps": config.FPS,
             "waiting": sum(e["status"] == "suggested" for e in s["events"])}
 
 
 @app.get("/api/matches/{mid}/report")
 def get_report(mid: int):
     return report(mid)
+
+
+@app.post("/api/matches/{mid}/highlights")
+def make_highlights(mid: int):
+    clips = talk.reel([e for e in state(mid)["events"] if e["status"] == "confirmed"], config.FPS)
+    if not clips or not pipeline.video(mid).exists():
+        raise HTTPException(400, "Count a goal or a good chance first.")
+    try:
+        pipeline.highlights(mid, clips)
+    except ValueError as e:
+        raise HTTPException(500, str(e))
+    return {"clips": len(clips)}
+
+
+@app.get("/api/matches/{mid}/highlights.mp4")
+def get_highlights(mid: int):
+    f = pipeline.folder(match(mid)["id"]) / "highlights.mp4"
+    if not f.exists():
+        raise HTTPException(404, "No highlights yet.")
+    name = "".join(c for c in match(mid)["name"] if c.isalnum() or c in " -_").strip() or "match"
+    return FileResponse(f, media_type="video/mp4", filename=f"{name} highlights.mp4")
 
 
 @app.get("/api/matches/{mid}/report.html")

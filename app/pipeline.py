@@ -41,6 +41,7 @@ def convert(mid):
     src, out = folder(mid) / "upload", video(mid)
     cap = cv2.VideoCapture(str(src))
     fps, n = cap.get(cv2.CAP_PROP_FPS), cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    high = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
     cap.release()
     if not fps or n <= 0:
         raise ValueError("That file couldn't be read as a video. Try an MP4 or MOV.")
@@ -59,11 +60,106 @@ def convert(mid):
     log.close()
     if p.wait() or not out.exists():
         raise ValueError("That file couldn't be converted. Try exporting it as an MP4 first.")
-    src.unlink()
+    if high > config.MAX_HEIGHT:             # keep the sharp one, a far away ball needs every pixel
+        src.replace(folder(mid) / "original")
+    else:
+        src.unlink()
     cap = cv2.VideoCapture(str(out))
     db.update("matches", mid, frames=int(cap.get(7)), w=int(cap.get(3)), h=int(cap.get(4)),
               status="setup", progress=0, message="")
     cap.release()
+
+
+class Original:
+    """Reads the video as it was filmed, at the same 25 frames a second as match.mp4.
+    Works like cv2.VideoCapture for the bits looks() needs."""
+    def __init__(self, path, start):
+        import imageio_ffmpeg
+        c = cv2.VideoCapture(str(path))
+        self.w, self.h = int(c.get(3)) // 2 * 2, int(c.get(4)) // 2 * 2
+        c.release()
+        z = min(1, 2160 / self.h)
+        self.w, self.h = round(self.w * z / 2) * 2, round(self.h * z / 2) * 2
+        self.p = subprocess.Popen(
+            [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-hwaccel", "auto", "-i", str(path), "-an",
+             "-vf", f"fps={config.FPS},trim=start_frame={start},setpts=PTS-STARTPTS,scale={self.w}:{self.h}", "-fps_mode", "passthrough", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.raw = np.empty((self.h * 3 // 2, self.w), np.uint8)
+
+    def grab(self):
+        return self.p.stdout.readinto(memoryview(self.raw).cast("B")) == self.raw.size
+
+    def read(self):
+        return (True, cv2.cvtColor(self.raw, cv2.COLOR_YUV2BGR_I420)) if self.grab() else (False, None)
+
+    def release(self):
+        self.p.kill()
+        self.p.stdout.close()
+        self.p.wait()
+
+
+def far_part(pitch, w, h):
+    """Where in the picture the ball would be under 11 pixels wide at 1080p, as
+    fractions with some room for it to be in the air. None if nowhere is."""
+    x, y = np.meshgrid(np.linspace(0, pitch.length, 40), np.linspace(0, pitch.width, 30))
+    px = pitch.to_pixels(np.column_stack([x.ravel(), y.ravel()]))
+    r = pitch.ball_radius(px) * 1080 / h
+    small = px[(r < 5.5) & (px[:, 0] > 0) & (px[:, 0] < w) & (px[:, 1] > 0) & (px[:, 1] < h)]
+    if not len(small):
+        return None
+    (x0, y0), (x1, y1) = small.min(0), small.max(0)
+    return max(0, x0 / w - .02), max(0, y0 / h - .07), min(1, x1 / w + .02), min(1, y1 / h + .02)
+
+
+def highlights(mid, clips):
+    """Cuts the clips out of the match video and joins them into one file."""
+    import imageio_ffmpeg
+    exe, src, out = imageio_ffmpeg.get_ffmpeg_exe(), video(mid), folder(mid) / "highlights.mp4"
+    quiet = {"stdin": subprocess.DEVNULL, "capture_output": True, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    sound = b"Audio:" in subprocess.run([exe, "-i", str(src)], **quiet).stderr
+    args, joined = [], ""
+    for i, (a, b) in enumerate(clips):
+        args += ["-ss", f"{a:.2f}", "-t", f"{b - a:.2f}", "-i", str(src)]
+        joined += f"[{i}:v]" + (f"[{i}:a]" if sound else "")
+    done = subprocess.run([exe, "-y", *args, "-filter_complex", f"{joined}concat=n={len(clips)}:v=1:a={int(sound)}[v]" + ("[a]" if sound else ""),
+                           "-map", "[v]", *(["-map", "[a]", "-c:a", "aac"] if sound else []), "-c:v", "libx264", "-preset", "veryfast",
+                           "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)], **quiet)
+    if done.returncode:
+        raise ValueError("The highlights couldn't be made.")
+    return out
+
+
+def looks(cap, start, end, around):
+    """Every STEPth frame as (number, picture, before, after). The frames either
+    side are in grey, and only decoded if the detector wants them. Needs STEP > 1."""
+    grey = lambda im: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+    before = now = None
+    f = start
+    while f < end:
+        wanted = (f - start) % config.STEP == 0
+        beside = around and (f - start) % config.STEP in (1, config.STEP - 1)
+        if not (wanted or beside):
+            if not cap.grab():
+                break
+            f += 1
+            continue
+        ok, img = cap.read()
+        if not ok:
+            break
+        if not around:
+            yield f, img, None, None
+        elif wanted:
+            now = f, img
+        else:
+            g = grey(img)
+            if now and f == now[0] + 1:
+                yield *now, before, g
+                now = None
+            before = g
+        f += 1
+    if now:
+        yield *now, before, None
 
 
 def analyse(mid):
@@ -76,30 +172,29 @@ def analyse(mid):
     else:
         det = detect.YoloDetector()
     start, end = m["start_frame"] or 0, m["end_frame"] or m["frames"]
-    trk, ball = Tracker(noise=pitch.noise), BallTracker()
+    trk, ball = Tracker(noise=pitch.noise), BallTracker(noise=pitch.noise)
     samples, tracks = [], {}
-    cap = cv2.VideoCapture(str(video(mid)))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, start)
-    t0, f = time.time(), start
-    while f < end:
-        if (f - start) % config.STEP:
-            if not cap.grab():
-                break
-            f += 1
-            continue
-        ok, img = cap.read()
-        if not ok:
-            break
+    sharp = folder(mid) / "original"
+    if det.ball_finder and sharp.exists():
+        cap, det.far = Original(sharp, start), far_part(pitch, m["w"], m["h"])
+    else:
+        cap = cv2.VideoCapture(str(video(mid)))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+    t0 = time.time()
+    for f, full, before, after in looks(cap, start, end, det.ball_finder):
         t = f / config.FPS
-        people, balls = det(img, f)
+        img = full if full.shape[1] == m["w"] else cv2.resize(full, (m["w"], m["h"]), interpolation=cv2.INTER_AREA)
+        people, balls = det(img, f, before, after, full)
+        if det.ball_finder and len(balls):
+            balls[:, 1] += pitch.ball_radius(balls[:, :2])      # centre of the ball to where it touches the grass
         feet = pitch.to_metres(np.column_stack([(people[:, 0] + people[:, 2]) / 2, people[:, 3]])) if len(people) else np.zeros((0, 2))
         keep = pitch.inside(feet) if len(feet) else np.zeros(0, bool)
         people, feet = people[keep], feet[keep]
         scores = [teams.bib_score(img, b, lab) for b in people]
-        looks = [teams.look(img, b) for b in people]
-        ids = trk.step(t, feet, people, scores, looks)
+        clothes = [teams.look(img, b) for b in people]
+        ids = trk.step(t, feet, people, scores, clothes)
         dots = []
-        for tid, box, s, lk in zip(ids, people, scores, looks):
+        for tid, box, s, lk in zip(ids, people, scores, clothes):
             xy = trk.where(tid)
             x, y = round(float(xy[0]), 2), round(float(xy[1]), 2)
             dots.append([tid, *[int(v) for v in box], x, y])
@@ -115,7 +210,6 @@ def analyse(mid):
             left = (time.time() - t0) * (1 - done) / done
             db.update("matches", mid, progress=done,
                       message=f"Following players using {det.label}, about {max(1, round(left / 60))} min left")
-        f += 1
     cap.release()
     if not samples:
         raise ValueError("No frames to look at. Check the start and end times.")

@@ -43,6 +43,11 @@ def con():
         if "summary" not in have:                      # made by an older version
             _con.execute("alter table matches add column summary text")
             _con.commit()
+        from .ratings import VERSION
+        if _con.execute("pragma user_version").fetchone()[0] != VERSION:      # ratings are worked out differently now
+            _con.execute("update matches set summary=null")
+            _con.execute(f"pragma user_version={VERSION}")
+            _con.commit()
     return _con
 
 

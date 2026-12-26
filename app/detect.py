@@ -1,13 +1,15 @@
 """Finds people and the ball in a frame.
 
-YoloDetector is the real one. It runs a YOLO11 model through ONNX Runtime. On
-Windows that uses DirectML, which works on AMD, NVIDIA and Intel graphics cards.
-SavedDetector only exists for the demo match.
-Both return (people, balls): people Nx4 boxes, balls Mx3 (x, y, confidence).
+YoloDetector is the real one. A YOLO11 model finds the people and BallFinder,
+a small network trained on real matches, finds the ball. Both run through ONNX
+Runtime. On Windows that uses DirectML, which works on AMD, NVIDIA and Intel
+graphics cards. SavedDetector only exists for the demo match.
+They return (people, balls): people Nx4 boxes, balls Mx3 (x, y, confidence).
 """
 import ast
 import contextlib
 import io
+import math
 import time
 
 import cv2
@@ -69,23 +71,77 @@ def best_session():
                 print(f"Graphics card not used: {str(e).splitlines()[0][:120]}")
     if found:
         t, device, s = min(found, key=lambda f: f[0])
-        return s, True, t
+        return s, device, t
     s = open_model(model_file(False))
-    return s, False, seconds_per_look(s, 1)
+    return s, None, seconds_per_look(s, 1)
+
+
+class BallFinder:
+    """Looks at three frames at once: the one we want in colour, and the ones just
+    before and after in grey, so a moving ball stands out even when it is a few
+    dim pixels under floodlights. Returns the centre of each likely spot."""
+    LIKELY = .15
+    MOST = 6
+
+    def __init__(self, path, device=None):
+        self.net = open_model(path, device)
+        i = self.net.get_inputs()[0]
+        self.input, (self.h, self.w) = i.name, i.shape[2:]
+
+    def __call__(self, frame, before, after, far=None):
+        """far: the part of a 4K picture (x0, y0, x1, y1, as fractions) where the
+        ball is so far off that shrinking to 1080p would lose it. That part gets a
+        second look at full size."""
+        H, W = frame.shape[:2]
+        z = min(1, self.w / W, self.h / H)
+        size = (round(W * z), round(H * z))
+        layers = [frame, before, after]
+        found = self._look(layers if z == 1 else [cv2.resize(c, size, interpolation=cv2.INTER_AREA) for c in layers]) / [z, z, 1]
+        if far is not None and z < .8:
+            x0, y0, x1, y1 = np.round(np.array(far) * [W, H, W, H]).astype(int)
+            across, down = max(1, math.ceil((x1 - x0) / self.w)), max(1, math.ceil((y1 - y0) / self.h))
+            for y in np.linspace(y0, max(y0, y1 - self.h), down).astype(int):
+                for x in np.linspace(x0, max(x0, x1 - self.w), across).astype(int):
+                    y, x = max(0, min(y, H - self.h)), max(0, min(x, W - self.w))
+                    part = self._look([c[y:y + self.h, x:x + self.w] for c in layers])
+                    found = np.vstack([found, part + [x, y, 0]])
+            found = found[np.argsort(-found[:, 2])]
+            keep = []
+            for q in found:                       # the same ball seen in both looks
+                if all(math.hypot(q[0] - k[0], q[1] - k[1]) > 10 / z for k in keep):
+                    keep.append(q)
+            found = np.array(keep[:self.MOST]).reshape(-1, 3)
+        return found
+
+    def _look(self, layers):
+        h, w = layers[0].shape[:2]
+        x = np.zeros((1, 5, self.h, self.w), np.uint8)
+        for k, c in enumerate([*cv2.split(layers[0]), *layers[1:]]):
+            x[0, k, :h, :w] = c
+        heat = self.net.run(None, {self.input: x})[0][0, 0][:h // 4, :w // 4]
+        top = np.where((heat == cv2.dilate(heat, np.ones((5, 5), np.uint8))) & (heat > self.LIKELY))
+        order = np.argsort(-heat[top])[:self.MOST]
+        v, u = top[0][order], top[1][order]
+        return np.column_stack([u * 4 + 1.5, v * 4 + 1.5, heat[v, u]]).astype(float)
 
 
 class YoloDetector:
     def __init__(self):
-        self.net, gpu, self.speed = best_session()
+        self.net, device, self.speed = best_session()
         i = self.net.get_inputs()[0]
         self.input, (self.h, self.w) = i.name, i.shape[2:]
         names = {str(v).lower(): int(k) for k, v in ast.literal_eval(self.net.get_modelmeta().custom_metadata_map["names"]).items()}
         self.person = [names[n] for n in ("person", "player", "goalkeeper") if n in names]
         self.ball = [names[n] for n in ("sports ball", "ball") if n in names]
-        self.label = "your graphics card" if gpu else "your processor"
+        ball = config.MODELS / "ball.onnx"
+        self.ball_finder = BallFinder(ball, device) if ball.exists() else None
+        self.far = None
+        self.label = "your graphics card" if device is not None else "your processor"
         print(f"Using {self.label}: {1 / self.speed:.0f} looks a second at {self.w} x {self.h}")
 
-    def __call__(self, frame, n=0):
+    def __call__(self, frame, n=0, before=None, after=None, full=None):
+        """full: the same frame before it was shrunk to 1080p, if the video was sharper.
+        before and after match full."""
         # shrink to fit, grey bars on the sides if the shape differs
         H, W = frame.shape[:2]
         z = min(self.w / W, self.h / H)
@@ -107,6 +163,11 @@ class YoloDetector:
             return np.clip(box, 0, [W, H, W, H]), p[keep]
 
         people, _ = pick(self.person, config.PLAYER_CONF)
+        if self.ball_finder:
+            full = frame if full is None else full
+            grey = cv2.cvtColor(full, cv2.COLOR_BGR2GRAY) if before is None or after is None else None
+            balls = self.ball_finder(full, grey if before is None else before, grey if after is None else after, self.far)
+            return people, balls / [full.shape[1] / W, full.shape[0] / H, 1]
         b, p = pick(self.ball, config.BALL_CONF)
         return people, np.column_stack([(b[:, 0] + b[:, 2]) / 2, b[:, 3], p])
 
@@ -115,11 +176,12 @@ class SavedDetector:
     """Replays saved detections. Only the demo match uses this. Its players are
     cartoons, so tools/make_demo.py writes detections with realistic mistakes."""
     label = "saved demo data"
+    ball_finder = None
 
     def __init__(self, path):
         d = np.load(path)
         self.people, self.balls = d["people"], d["balls"]
 
-    def __call__(self, frame, n=0):
+    def __call__(self, frame, n=0, before=None, after=None, full=None):
         return (self.people[self.people[:, 0] == n][:, 1:].astype(float),
                 self.balls[self.balls[:, 0] == n][:, 1:].astype(float))

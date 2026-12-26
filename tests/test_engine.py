@@ -1,7 +1,8 @@
+import cv2
 import numpy as np
 import pytest
 
-from app import events, identity, keepers, ratings, xg
+from app import events, identity, keepers, ratings, talk, xg
 from app.pitch import Pitch, landmarks
 from app.tracker import Tracker
 
@@ -117,3 +118,67 @@ def test_the_only_missing_player_is_offered_but_never_assumed():
     names = [(1, 0, 11), (2, 0, 12)]
     labels, qs = identity.resolve(tr, names, {11: True, 12: True})
     assert identity.label_at(labels, 3, 200) is None and qs[0]["options"] == [11]
+
+
+def test_ball_path_ignores_a_spare_ball_and_stray_spots():
+    from app.tracker import BallTracker
+    rng, b = np.random.default_rng(1), BallTracker()
+    for i in range(300):
+        t = i * .08
+        spots, conf = [(40.0, 26.0)], [.9]                           # a spare ball by the fence, clearer than the real one
+        if rng.random() < .7:
+            spots.append((10 + 8 * np.sin(t), 13 + 5 * np.cos(t)))
+            conf.append(.45)
+        if rng.random() < .3:
+            spots.append(tuple(rng.uniform([0, 0], [44, 27])))
+            conf.append(.4)
+        b.add(i, t, spots, conf)
+    err = [np.hypot(p[0] - 10 - 8 * np.sin(t), p[1] - 13 - 5 * np.cos(t)) for _, t, p in b.points]
+    assert len(err) > 180 and np.mean(np.array(err) < .5) > .95
+
+
+def test_each_look_gets_the_frames_either_side(tmp_path):
+    """Frame n is painted n * 10, so we can tell which frames came back."""
+    from app import pipeline
+    path = str(tmp_path / "v.avi")
+    out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"FFV1"), 25, (64, 48))
+    for n in range(12):
+        out.write(np.full((48, 64, 3), n * 10, np.uint8))
+    out.release()
+    seen = [(f, round(im.mean() / 10), None if a is None else round(a.mean() / 10), None if b is None else round(b.mean() / 10))
+            for f, im, a, b in pipeline.looks(cv2.VideoCapture(path), 0, 12, True)]
+    assert seen == [(f, f, f - 1 if f else None, f + 1) for f in range(0, 12, 2)]
+    assert [f for f, *_ in pipeline.looks(cv2.VideoCapture(path), 0, 12, False)] == list(range(0, 12, 2))
+
+
+def test_ball_radius_shrinks_with_distance():
+    p = Pitch({"corner_near_left": [200, 1000], "corner_near_right": [1700, 1000], "corner_far_left": [700, 300], "corner_far_right": [1200, 300]}, 44.4, 27, 3.7)
+    near, far = p.ball_radius([[950, 1000], [950, 300]])
+    assert 3 < near < 5 and .8 < far < 2 and near > far
+
+
+def test_missing_a_sitter_costs_you():
+    ps = [{"id": 1, "bib": 1}, {"id": 2, "bib": 0}]
+    shot = lambda xg, outcome: {"type": "shot", "outcome": outcome, "player_id": 1, "player2_id": None, "frame": 0, "xg": xg}
+    r = lambda *e: ratings.rate(list(e), ps)[0][1]
+    assert r(shot(.5, "off"))["rating"] == 5.7 and r(shot(.1, "off"))["rating"] == 6.0 and r(shot(.5, "goal"))["missed"] == 0
+
+
+def test_highlights():
+    ps = [{"id": i, "bib": i % 2} for i in range(1, 5)]
+    ev = [{"type": "shot", "outcome": "goal", "player_id": 1, "player2_id": 2, "frame": 0, "xg": .1}] * 3
+    ev += [{"type": "shot", "outcome": "off", "player_id": 3, "player2_id": None, "frame": 0, "xg": .5}] * 3
+    out, _ = ratings.rate(ev, ps)
+    got = {a["title"]: (a["player_id"], a["line"]) for a in talk.awards(sorted(({**p, **out[p["id"]]} for p in ps), key=lambda p: -p["raw"]))}
+    assert got == {"Player of the match": (1, "Rated 9.0"), "Clinical": (1, "3 goals from 0.3 xG"), "Playmaker": (2, "3 assists"),
+                   "Should have scored": (3, "No goals from 1.5 xG"), "Had a shocker": (3, "Rated 5.1")}
+    assert talk.awards([]) == []
+    shot = lambda f, o, xg=.1: {"type": "shot", "outcome": o, "frame": f, "xg": xg}
+    assert talk.reel([shot(100, "goal"), shot(200, "saved"), shot(2500, "off"), shot(5000, "off", .4)], 25) == [[0, 12], [194, 204]]
+
+
+def test_far_part_covers_the_far_end_only():
+    from app import pipeline
+    p = Pitch({"corner_near_left": [200, 1000], "corner_near_right": [1700, 1000], "corner_far_left": [700, 300], "corner_far_right": [1200, 300]}, 44.4, 27, 3.7)
+    x0, y0, x1, y1 = pipeline.far_part(p, 1920, 1080)
+    assert y0 < 300 / 1080 and y1 > .5 and x0 < 700 / 1920 and x1 > 1200 / 1920

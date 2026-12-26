@@ -5,8 +5,10 @@ START, LOW, HIGH = 6.0, 3.0, 10.0
 POINTS = {
     "goal": 1.0, "assist": 0.7, "on_target": 0.2, "dribble": 0.2, "tackle": 0.2,
     "interception": 0.2, "save": 0.3, "pass": 0.02, "bad_pass": -0.05,
-    "lost_ball": -0.1, "error": -0.7, "own_goal": -0.7, "conceded": -0.2,
+    "lost_ball": -0.1, "missed": -0.3, "error": -0.7, "own_goal": -0.7, "conceded": -0.2,
 }
+SITTER = .35         # xG from which not scoring costs you
+VERSION = 2          # goes up when the points change, so saved season ratings get worked out again
 STATS = list(POINTS) + ["shots"]
 
 
@@ -40,9 +42,12 @@ def rate(events, players, keeper_at=lambda bib, frame: None):
                 if a in bib:
                     score[bib[a]] += 1
                     add(keeper_at(not bib[a], e["frame"]), "conceded")
-            elif o == "saved":
-                add(a, "on_target")
-                add(b, "save")
+            else:
+                if o == "saved":
+                    add(a, "on_target")
+                    add(b, "save")
+                if (e.get("xg") or 0) >= SITTER:
+                    add(a, "missed")
         elif t == "own_goal":
             add(a, "own_goal")
             if a in bib:
@@ -72,7 +77,7 @@ def rate(events, players, keeper_at=lambda bib, frame: None):
 
 WORDS = {"goal": "Goals", "assist": "Assists", "on_target": "Shots saved", "dribble": "Dribbles", "tackle": "Tackles",
          "interception": "Interceptions", "save": "Saves", "pass": "Passes", "bad_pass": "Misplaced passes",
-         "lost_ball": "Lost the ball", "error": "Mistakes", "own_goal": "Own goals", "conceded": "Conceded in goal"}
+         "lost_ball": "Lost the ball", "missed": "Big chances missed", "error": "Mistakes", "own_goal": "Own goals", "conceded": "Conceded in goal"}
 
 
 def explain(st, total_goals):

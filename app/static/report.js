@@ -19,6 +19,45 @@ function pitchLines(L, W, G) {
     <path stroke-opacity=".95" stroke-width="${L / 110}" d="M0 ${W / 2 - G / 2}v${G}M${L} ${W / 2 - G / 2}v${G}"/></g>`;
 }
 
+// One picture with the score, everyone's rating and the highlights
+async function matchPicture(d) {
+  await Promise.all([400, 600, 800].map(w => document.fonts.load(`${w} 40px Archivo`)));
+  const X = 1080, pad = 56, sides = [true, false].map(b => d.players.filter(p => !!p.bib === b)), rows = Math.max(...sides.map(s => s.length), 1);
+  const awards = (d.awards || []).slice(0, 6), top = 372, rowH = 84, talkY = top + rows * rowH + 40, Y = talkY + (awards.length ? 66 + Math.ceil(awards.length / 2) * 118 : 0) + 74;
+  const c = document.createElement("canvas"); c.width = X; c.height = Y; const g = c.getContext("2d");
+  const text = (t, x, y, size, weight, fill, align = "left", max) => {
+    g.font = `${weight} ${size}px Archivo, sans-serif`; g.fillStyle = fill; g.textAlign = align; t = String(t);
+    if (max && g.measureText(t).width > max) { while (t && g.measureText(t + "…").width > max) t = t.slice(0, -1); t = t.trimEnd() + "…"; }
+    g.fillText(t, x, y); return g.measureText(t).width;
+  };
+  const box = (x, y, w, h, r, fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+  g.fillStyle = "#0b0f12"; g.fillRect(0, 0, X, Y); box(pad - 20, 36, X - 2 * pad + 40, 270, 26, "#13191d");
+  text(`${d.match.name}, ${niceDate(d.match.played).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))}`, X / 2, 92, 30, 500, "#93a3a6", "center", 860);
+  text(`${d.score.bibs} : ${d.score.others}`, X / 2, 240, 136, 800, "#f2f6f5", "center");
+  text("Bibs", 220, 214, 42, 700, "#ff7a1a", "center"); text("Non-bibs", X - 220, 214, 42, 700, "#e6ecf4", "center");
+  const w = (X - 2 * pad - 32) / 2;
+  sides.forEach((ps, s) => ps.forEach((p, i) => {
+    const x = pad + s * (w + 32), y = top + i * rowH;
+    g.fillStyle = "#28333a"; if (i) g.fillRect(x, y - 24, w, 1.5);
+    const did = [[p.goal, "goal"], [p.assist, "assist"], [p.save, "save"]].filter(q => q[0]).map(([n, t]) => `${n} ${t}${n > 1 ? "s" : ""}`).slice(0, 2).join(", ");
+    text(p.name, x, y + (did ? 12 : 24), 34, 600, "#f2f6f5", "left", w - 116); if (did) text(did, x, y + 43, 24, 500, "#93a3a6", "left", w - 116);
+    box(x + w - 92, y - 10, 92, 54, 13, rateColour(p.rating)); text(p.rating.toFixed(1), x + w - 46, y + 29, 34, 800, p.rating >= 6.5 && p.rating < 7 ? "#17120a" : "#fff", "center");
+  }));
+  if (awards.length) text("Highlights", pad, talkY + 34, 36, 800, "#f2f6f5");
+  awards.forEach((a, i) => {
+    const x = pad + (i % 2) * (w + 32), y = talkY + 66 + Math.floor(i / 2) * 118, who = d.players.find(p => p.id === a.player_id);
+    box(x, y, w, 102, 16, "#13191d"); text(a.title, x + 24, y + 42, 26, 600, a.kind === "good" ? "#1fd36e" : "#ff6b6b", "left", w - 48);
+    const n = text(who?.name || "", x + 24, y + 79, 29, 700, "#f2f6f5", "left", 190); text(a.line, x + 36 + n, y + 79, 24, 500, "#93a3a6", "left", w - 60 - n);
+  });
+  text("CageScore", X / 2, Y - 34, 26, 800, "#1fd36e", "center");
+  return c;
+}
+async function sharePicture(d) {
+  const c = await matchPicture(d), blob = await new Promise(r => c.toBlob(r, "image/png"));
+  try { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); return true; }
+  catch { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${d.match.name.replace(/[^\w -]/g, "") || "match"}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return false; }
+}
+
 function renderReport(el, d, shared) {
   const { length: L, width: W, goal_width: G } = d.match, k = L / 36;
   const byId = Object.fromEntries(d.players.map(p => [p.id, p])), best = d.players[0];
@@ -56,7 +95,7 @@ function renderReport(el, d, shared) {
   const key = () => view === "shots" ? "Bigger circles were better chances. Solid ones went in."
     : view === "heat" ? `Where ${byId[who] ? name(who) : "they"} spent the game, attacking left to right.`
     : "Rough average positions. Bibs attack left to right. Pick a player to see why they got their rating.";
-  const cols = [["goal", "Goals"], ["assist", "Assists"], ["shots", "Shots"], ["xg", "xG"], ["pass", "Passes"], ["bad_pass", "Misplaced"], ["dribble", "Dribbles"], ["tackle", "Tackles"], ["interception", "Interceptions"], ["lost_ball", "Lost ball"], ["in_goal", "Mins in goal"], ["save", "Saves"], ["conceded", "Conceded"], ["error", "Mistakes"]];
+  const cols = [["goal", "Goals"], ["assist", "Assists"], ["shots", "Shots"], ["xg", "xG"], ["pass", "Passes"], ["bad_pass", "Misplaced"], ["dribble", "Dribbles"], ["tackle", "Tackles"], ["interception", "Interceptions"], ["lost_ball", "Lost ball"], ["missed", "Big misses"], ["in_goal", "Mins in goal"], ["save", "Saves"], ["conceded", "Conceded"], ["error", "Mistakes"]];
   const sum = (side, c) => d.players.filter(p => !!p.bib === side).reduce((t, p) => t + p[c], 0);
   const compare = [["xg", "Expected goals (xG)"], ["shots", "Shots"], ["save", "Saves"], ["pass", "Passes"], ["dribble", "Dribbles"], ["tackle", "Tackles"], ["interception", "Interceptions"]].map(([c, t]) => {
     const a = sum(true, c), b = sum(false, c), n = a + b || 1, f = v => c === "xg" ? v.toFixed(2) : v;
@@ -65,6 +104,8 @@ function renderReport(el, d, shared) {
   const card = p => !p ? "" : `<div class="hd">${face(p, true)}<div class="grow"><h2>${esc(p.name)}</h2><span class="soft small">${p === best ? "Player of the match" : p.bib ? "Bibs" : "Non-bibs"}${p.in_goal ? `, ${p.in_goal} min in goal` : ""}</span></div>${rate(p.rating)}</div>
     <ul class="why"><li><span>Everyone starts on</span><span></span><span>6.0</span></li>${p.why.map(w => `<li><span>${w.name}</span><span class="soft">${w.count}</span><span class="${w.points > 0 ? "good" : "bad"}">${w.points > 0 ? "+" : "−"}${Math.abs(w.points).toFixed(2)}</span></li>`).join("")}</ul>${p.why.length ? "" : `<p class="soft small" style="margin-top:.6rem">Nothing counted for them yet.</p>`}`;
 
+  const talk = d.awards?.length ? `<section class="panel talk"><div class="row between"><h2>Highlights</h2>${shared || !d.reel ? "" : `<button id="reel">Save highlights video</button>`}</div><div>${d.awards.map(a => `<button class="${a.kind}" data-p="${a.player_id}">${face(byId[a.player_id])}<span><b>${a.title}</b>${name(a.player_id)}</span><span class="soft small">${a.line}</span></button>`).join("")}</div></section>` : "";
+
   function draw(focus) {
     const pad = k * 1.3;
     el.innerHTML = `<div class="rep">
@@ -72,13 +113,19 @@ function renderReport(el, d, shared) {
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${d.score.bibs}<span class="soft" style="font-weight:400"> : </span>${d.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
         <div class="goals"><p>${goals(true)}</p><span></span><p>${goals(false)}</p></div>
         ${!shared && d.waiting ? `<p class="small soft" style="margin:1rem auto 0">${d.waiting} suggested moments aren't counted yet. <a href="#/m/${d.match.id}/review" style="color:var(--link);font-weight:600">Go through them</a></p>` : ""}</section>
-      <div class="body"><section class="panel"><div class="row between" style="margin-bottom:.9rem"><div class="seg">${[["ratings", "Ratings"], ["shots", "Shot map"], ["heat", "Heatmap"]].map(([v, t]) => `<button data-v="${v}" class="${view === v ? "on" : ""}" aria-pressed="${view === v}">${t}</button>`).join("")}</div>${shared ? "" : `<a class="btn" href="/api/matches/${d.match.id}/report.html" download>Share</a>`}</div>
+      <div class="body"><section class="panel"><div class="row between" style="margin-bottom:.9rem"><div class="seg">${[["ratings", "Ratings"], ["shots", "Shot map"], ["heat", "Heatmap"]].map(([v, t]) => `<button data-v="${v}" class="${view === v ? "on" : ""}" aria-pressed="${view === v}">${t}</button>`).join("")}</div>${shared ? "" : `<span class="row"><button id="pic">Copy picture</button><a class="btn" href="/api/matches/${d.match.id}/report.html" download>Share page</a></span>`}</div>
         <svg class="pitch" viewBox="${-pad} ${-pad} ${L + 2 * pad} ${W + 2 * pad}" role="group" aria-label="Pitch">${pitchLines(L, W, G)}${marks()}</svg><p class="soft small" style="margin-top:.7rem">${key()}</p></section>
         <div class="stack"><section class="panel card">${card(byId[who])}</section><section class="panel"><h2>Bibs v non-bibs</h2><div class="cmp small">${compare}</div></section></div></div>
+      ${talk}
       <section class="scroll panel"><table><thead><tr><th>Player</th><th>Rating</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>
       ${d.players.map(p => `<tr class="go" data-p="${p.id}"><td><span class="row" style="flex-wrap:nowrap">${chip(p)}<b style="font-weight:600">${esc(p.name)}</b></span></td><td>${rate(p.rating)}</td>${cols.map(([c]) => `<td class="${p[c] ? "" : "soft"}">${c === "xg" ? p.xg.toFixed(2) : p[c] || "0"}</td>`).join("")}</tr>`).join("")}</tbody></table></section></div>`;
     el.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(`[data-v=${view}]`); });
     el.querySelectorAll("[data-p]").forEach(b => { b.onclick = () => { who = +b.dataset.p; draw(`g[data-p="${who}"]`); }; b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); b.onclick(); } }; });
+    if (el.querySelector("#pic")) el.querySelector("#pic").onclick = async e => { const b = e.currentTarget; b.disabled = true; b.textContent = await sharePicture(d) ? "Copied, paste it in the chat" : "Saved as a picture"; setTimeout(() => { b.disabled = false; b.textContent = "Copy picture"; }, 3500); };
+    if (el.querySelector("#reel")) el.querySelector("#reel").onclick = async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = "Cutting the clips";
+      try { const r = await fetch(`/api/matches/${d.match.id}/highlights`, { method: "POST" }); if (!r.ok) throw 0; const a = document.createElement("a"); a.href = `/api/matches/${d.match.id}/highlights.mp4`; a.download = ""; a.click(); b.textContent = "Save highlights video"; }
+      catch { b.textContent = "Couldn't make the video, try again"; } b.disabled = false; };
     if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
   }
   draw();

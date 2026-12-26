@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+- Much better at finding the ball, including far away and in the dark
+- 4K videos are now used at full quality instead of being shrunk first
+- New camera spot: in a corner, which fits the whole pitch in one shot
+- Highlights on every match page, like Clinical, Brick wall and Had a shocker
+- Copy picture puts the score, ratings and highlights in one image for the group chat
+- Save highlights video cuts the goals and best chances into one clip
+- Head to head between any two players
+- Missing a big chance now costs rating points
+
 ## 1.0.0
 
 - First release as CageScore, with a new look, logo, and light and dark themes

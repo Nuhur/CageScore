@@ -2,38 +2,41 @@
 
 # CageScore
 
-Player ratings for your own football games. Film a match from the fence, add the video, and get ratings, a shot map, heatmaps and season stats for everyone who played.
+Player ratings and match stats for amateur small-sided football. Film a game, add the video, and get everyone's rating, shots, goals, heatmaps and season stats.
 
-It runs on your own PC and uses your graphics card. Videos are never uploaded anywhere.
+Everything runs on the PC, using the graphics card. Videos are never uploaded anywhere.
 
 ## Install (Windows)
 
 Download `CageScore-Setup` from the [latest release](https://github.com/Nuhur/CageScore/releases/latest) and run it. Windows may warn you because the app isn't signed: click **More info**, then **Run anyway**. To pin it, right-click its taskbar icon and choose **Pin to taskbar**.
 
-It checks for new versions when it opens and installs them when you say so. Matches are kept in `%APPDATA%\CageScore\data` and survive updates.
+It checks for new versions when it opens and installs them when you say so. Matches are kept in `%APPDATA%\CageScore\data` and survive updates. 4K games keep the original video too, so an hour can take 15 GB or more until the match is deleted.
 
 ## Using it with a real match
 
 1. **Add a match** and pick where the camera was.
 2. **Setup.** Click at least four points on the pitch, click someone's bib, and say which way the bibs attack.
 3. **Find everyone.** The app follows each player and the ball. This is the slow part. It uses your graphics card through DirectML, so AMD, NVIDIA and Intel cards all work on Windows. 
-4. **Who's who.** Add everyone's names, then click each player once near the start. If the app loses track of someone, it asks. It also works out who was in goal and when, so people can take turns. Check that list, because goals and saves count for whoever was in goal at the time.
+4. **Who's who.** Add everyone's names, then click each player once near the start. If the app loses track of someone, it asks. It also works out who was in goal and when, so people can take turns. That list is worth checking, because goals and saves count for whoever was in goal at the time.
 5. **Moments.** Count or reject what it found. Add anything it missed with G (goal), S (shot), P, D or T while watching.
-6. **Match page.** Ratings and stats. Save a copy to send to the group chat.
+6. **Match page.** Ratings, highlights and stats. Copy picture puts the ratings in one image for the group chat, and Save highlights video cuts the goals and best chances into one clip.
 
 ## Filming tips
 
-- The sideline by the halfway line works best by a long way, if you can get the whole pitch in.
-- Otherwise clip the camera high on the fence above a goal, pointing down the pitch, on a wide lens. In testing that halved the name questions compared with a 3 m tripod.
-- Most of the picture should be pitch, not sky.
+- Best spot with one phone: a corner where two fences meet, about 3 m up, 2 m back from the lines. It's the only place that fits a whole 44 x 27 m pitch in one shot.
+- Use the widest lens, 0.5x on most phones, and tilt it about 25° down towards the far corner.
+- Film in 4K at 25 fps. On an iPhone that needs Show PAL Formats turned on. Turn HDR video off.
+- At night, pick the corner with a floodlight behind the camera, and lock the exposure before kick-off.
 - Don't move or zoom the camera once the game starts. A fence that shakes counts as moving.
-- 4K if your phone has it, bright bibs, and tell everyone they're being filmed.
+- Bright bibs help, and everyone should know they're being filmed.
 
 ## How it works
 
 | Step | File | Idea |
 |---|---|---|
-| Find people and the ball | `app/detect.py` | YOLO11 on ONNX Runtime (DirectML) |
+| Find people | `app/detect.py` | YOLO11 on ONNX Runtime (DirectML) |
+| Find the ball | `app/detect.py` | Small network trained on real matches, looking at three frames at once |
+| Follow the ball | `app/tracker.py` | Best path through every likely spot, by dynamic programming |
 | Pixels to metres | `app/pitch.py` | Homography from clicked landmarks |
 | Bibs or not | `app/teams.py` | Colour distance to the clicked bib |
 | Follow players | `app/tracker.py` | Kalman filter and Hungarian matching, with noise that grows with distance |
@@ -42,21 +45,34 @@ It checks for new versions when it opens and installs them when you say so. Matc
 | Suggest moments | `app/events.py` | Possession spells, then rules for each change |
 | xG | `app/xg.py` | Logistic regression on distance and goal angle |
 | Ratings | `app/ratings.py` | Points per action from a 6.0 start |
+| Highlights | `app/talk.py` | Awards for the match, and which moments make the video |
 
 The server is FastAPI with SQLite and the front end is plain JavaScript. `desktop/` wraps them in an Electron window with its own copy of Python, so nothing else needs installing.
 
 ## How good is it?
 
-Measured on computer-made matches where the right answers are known (`tools/make_demo.py`, `tools/check_demo.py`). **It has not been measured on real match footage yet.**
+**Finding the ball on real footage.** Ten clips kept out of the training, from an amateur 11-a-side match filmed from the side.
 
-| | Sideline (1 match, real YOLO detections) | Fence above goal, 4.5 m (2 matches, simulated detections) |
+| | Ball found | Marks that were wrong |
 |---|---|---|
-| Right name on the dot, after all checks | 99% | 89 to 97% |
-| Shots found | 12 of 14 | 6 of 14 |
-| Passes found | 17 of 24 | 21 of 55 |
-| Tackles found | 2 of 2 | 3 of 12 |
+| Version 1.0.0, 3 clips | 19% | 67% |
+| Version 1.1.0, all 10 clips | 81% | 15% |
 
-Some suggestions are wrong too, mostly interceptions, which is why nothing counts until you say so.
+Filming in 4K makes a big difference when the ball is far away. On one clip where it was 4 pixels wide at 1080p, using the 4K original took it from 6 right out of 75 to 73.
+
+It's trained on darkened, grainy footage too, but hasn't been measured on a real night game yet.
+
+**Everything else** is measured on computer-made 7-a-side matches where the right answers are known (`tools/make_demo.py`, `tools/check_demo.py`).
+
+| 2 minute match, camera 3 m up | Corner | Behind the goal |
+|---|---|---|
+| Shots found | 6 of 6 | 4 of 6 |
+| Dribbles found | 7 of 13 | 7 of 13 |
+| Passes found | 8 of 29 | 5 of 29 |
+| Tackles found | 0 of 9 | 2 of 9 |
+| Right name on the dot, after all checks | 93% | 97% |
+
+Shots and goals are the strong part. Passes and tackles get missed a lot, so the important ones are worth adding by hand. Nothing counts until it's been checked.
 
 ## Changing things
 
@@ -81,3 +97,5 @@ For the desktop window: `cd desktop`, `npm install`, `npm start`.
 2. Commit and push to `main`. GitHub sees the new number, builds the installer and publishes it with those notes. Installed copies then update themselves.
 
 Licensed under AGPL-3.0, because it uses YOLO11 from Ultralytics, which is under the same licence. The Archivo font is under the SIL Open Font License.
+
+The ball finder is trained on [TeamTrack](https://huggingface.co/datasets/trackbench/teamtrack), an open dataset of amateur team sports under the MIT licence.

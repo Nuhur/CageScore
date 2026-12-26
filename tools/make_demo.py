@@ -26,7 +26,7 @@ BIB = (30, 140, 255)
 class Camera:
     """Pinhole camera. The demo is filmed from the fence above one goal."""
     def __init__(self, eye=(-9.0, W / 2, 3.0), zoom=1180, aim=.5):
-        eye, look = np.array(eye, float), np.array([L * aim, W / 2, 0])
+        eye, look = np.array(eye, float), np.array(aim if np.ndim(aim) else [L * aim, W / 2, 0])
         f = look - eye
         f /= np.linalg.norm(f)
         r = np.cross(f, [0, 0, 1])
@@ -253,7 +253,7 @@ def detections(cam, players, ball, rng):
     return found, seen
 
 
-def main(seconds=120, seed=12, out="demo", eye=(-3.0, W / 2, 4.5), zoom=800, aim=.32):
+def main(seconds=120, seed=12, out="demo", eye=(-3.0, W / 2, 4.5), zoom=800, aim=.32, view="end"):
     out = Path(out)
     out.mkdir(exist_ok=True)
     import imageio_ffmpeg
@@ -288,7 +288,7 @@ def main(seconds=120, seed=12, out="demo", eye=(-3.0, W / 2, 4.5), zoom=800, aim
              "corner_near_right": (L, W), "left_post_far": (0, a), "left_post_near": (0, b)}
     marks = {k: list(cam(*v)[:2]) for k, v in marks.items()}
     np.savez_compressed(out / "detections.npz", people=np.array(people, np.float32), balls=np.array(balls, np.float32))
-    json.dump({"names": NAMES, "length": L, "width": W, "goal_width": G, "view": "end", "marks": marks,
+    json.dump({"names": NAMES, "length": L, "width": W, "goal_width": G, "view": view, "marks": marks,
                "bib_click": [cam(*where[0][4], 1.15)[0], cam(*where[0][4], 1.15)[1]],
                "events": game.events, "positions": where}, open(out / "truth.json", "w"))
     return out
