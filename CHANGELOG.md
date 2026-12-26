@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Finds the ball more often, by day and under floodlights
+- Fewer wrong guesses about where the ball is
+
 ## 1.1.0
 
 - Much better at finding the ball, including far away and in the dark

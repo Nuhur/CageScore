@@ -57,10 +57,12 @@ The server is FastAPI with SQLite and the front end is plain JavaScript. `deskto
 |---|---|---|
 | Version 1.0.0, 3 clips | 19% | 67% |
 | Version 1.1.0, all 10 clips | 81% | 15% |
+| Version 1.1.1, all 10 clips | 86% | 11% |
+| Version 1.1.1, same clips darkened to look like night | 78% | 18% |
 
-Filming in 4K makes a big difference when the ball is far away. On one clip where it was 4 pixels wide at 1080p, using the 4K original took it from 6 right out of 75 to 73.
+Filming in 4K makes a big difference when the ball is far away. On one clip where it was 4 pixels wide at 1080p, using the 4K original took it from 7 right out of 75 to 74.
 
-It's trained on darkened, grainy footage too, but hasn't been measured on a real night game yet.
+The night score comes from daytime clips made dark and grainy. It hasn't been measured on a real night game yet.
 
 **Everything else** is measured on computer-made 7-a-side matches where the right answers are known (`tools/make_demo.py`, `tools/check_demo.py`).
 

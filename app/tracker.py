@@ -134,9 +134,12 @@ class BallTracker:
     the whole match. A lone bright spot can't beat a run of spots that move the
     way a ball does, and anything that sits still for ages is not the match ball.
     """
-    GAP = 1.0          # seconds the ball can be out of sight and still be one path
-    START = 1.1        # what a new path costs, so stray spots aren't worth it
+    GAP = 2.0          # seconds the ball can be out of sight and still be one path
+    START = 2.4        # what a new path costs, so stray spots aren't worth it
     KEEP = 6           # spots remembered per frame
+    SURE = 4.2         # how much a confident spot is worth
+    JUMP = .37         # what speed costs
+    LOST = .27         # what each second out of sight costs
 
     def __init__(self, max_speed=36, noise=None):
         self.max_speed, self.noise = max_speed, noise or (lambda xy: np.full((len(xy), 2), .2))
@@ -166,7 +169,7 @@ class BallTracker:
     def _solve(self):
         best, back = [], []
         for k, ((i, t, xy, c, fuzz), still) in enumerate(zip(self.seen, self._still())):
-            worth = 1.3 * c - np.minimum(still * 12, 1.5)
+            worth = self.SURE * (c - np.minimum(still * 9, 1.15))
             top, frm = np.full(len(xy), -self.START), [None] * len(xy)
             for j in range(k - 1, -1, -1):
                 _, t0, xy0, _, fuzz0 = self.seen[j]
@@ -174,7 +177,7 @@ class BallTracker:
                 if dt > self.GAP:
                     break
                 d = np.maximum(0, np.hypot(*(xy[:, None] - xy0[None]).transpose(2, 0, 1)) - 1.2 * (fuzz[:, None] + fuzz0[None]))
-                v = best[j][None] - .035 * d / (.3 + dt) - .5 * max(0, dt - .09)
+                v = best[j][None] - self.JUMP * d / (.3 + dt) - self.LOST * max(0, dt - .09)
                 v[d > self.max_speed * dt + .5] = -1e9
                 m = v.argmax(1)
                 for a in np.nonzero(v[np.arange(len(m)), m] > top)[0]:
