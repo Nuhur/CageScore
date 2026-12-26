@@ -1,0 +1,489 @@
+"""The web server: serves the pages and the data behind them."""
+import json
+import math
+import shutil
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, db, identity, keepers, pipeline, ratings, teams, xg
+from .events import direction
+from .pitch import Pitch
+from .version import NAME, VERSION
+
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def life(_):
+    pipeline.start_worker()
+    yield
+
+
+app = FastAPI(title=NAME, lifespan=life)
+
+
+@app.middleware("http")
+async def fresh(request, call_next):
+    # only this app's own window may talk to it, not a website open in a browser
+    host, origin = request.headers.get("host", ""), request.headers.get("origin")
+    if host.split(":")[0] not in ("127.0.0.1", "localhost", "testserver") or (origin and origin.split("//")[-1] != host):
+        return JSONResponse({"detail": "Not allowed."}, 403)
+    r = await call_next(request)
+    if request.url.path.startswith(("/static", "/api")) and not request.url.path.endswith("/video"):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
+def match(mid):
+    m = db.one("select * from matches where id=?", mid)
+    if not m:
+        raise HTTPException(404, "That match doesn't exist.")
+    m["corners"] = json.loads(m["corners"]) if m["corners"] else None
+    m["bib_lab"] = json.loads(m["bib_lab"]) if m["bib_lab"] else None
+    return m
+
+
+def outline(m):
+    """The pitch lines drawn back onto the video, so you can see if the marks fit."""
+    import numpy as np
+    L, W, G = m["length"], m["width"], m["goal_width"]
+    P = Pitch(m["corners"], L, W, G, m["view"])
+    line = lambda a, b: P.to_pixels(np.linspace(a, b, 24)).round(1).tolist()
+    ends = [((0, 0), (L, 0)), ((L, 0), (L, W)), ((L, W), (0, W)), ((0, W), (0, 0)), ((L / 2, 0), (L / 2, W))]
+    return {"lines": [line(a, b) for a, b in ends],
+            "goals": [line((x, W / 2 - G / 2), (x, W / 2 + G / 2)) for x in (0, L)]}
+
+
+def state(mid):
+    m = match(mid)
+    players = db.rows("select * from players where match_id=? order by bib desc, number, id", mid)
+    out = {"match": m, "players": players, "events": [], "keepers": [], "labels": {}, "questions": [], "bibs": {}, "fps": config.FPS}
+    if m["corners"] and m["h"]:
+        try:
+            out["outline"] = outline(m)
+        except ValueError:
+            pass
+    d = pipeline.load(mid)
+    if not d:
+        return out
+    names = [(n["track"], n["frame"], n["player_id"]) for n in db.rows("select * from names where match_id=?", mid)]
+    checked = [(c["frame"], c["a"], c["b"]) for c in db.rows("select * from checked where match_id=?", mid)]
+    labels, qs = identity.resolve(d["tracks"], names, {p["id"]: bool(p["bib"]) for p in players},
+                                  [tuple(c) for c in d["close"]], checked, config.FPS, d.get("fuzz"))
+    bib = {p["id"]: bool(p["bib"]) for p in players}
+    typed = db.rows("select * from stints where match_id=? order by frame, id", mid)
+    done = {bool(k["bib"]) for k in typed}
+    stints = [{**k, "bib": bool(k["bib"]), "guess": False} for k in typed]
+    if names and len(done) < 2:
+        stints += [{**k, "guess": True} for k in
+                   keepers.guess(d["samples"], labels, {t: k["bib"] for t, k in d["tracks"].items()}, bib, m["length"], config.FPS, config.STEP, m["bibs_attack"], m["switch_frame"])
+                   if k["bib"] not in done]
+    out["keepers"] = stints
+    ev = db.rows("select * from events where match_id=? order by frame", mid)
+    for e in ev:
+        if not e["edited"]:
+            for who, tr in (("player_id", "track"), ("player2_id", "track2")):
+                k = d["tracks"].get(e[tr])
+                e[who] = identity.label_at(labels, e[tr], max(e["frame"], k["start"])) if k else None
+        side = bib.get(e["player_id"], d["tracks"].get(e["track"], {}).get("bib"))
+        e["bib"] = side
+        if e["type"] == "shot" and e["outcome"] == "saved" and not e["player2_id"] and not e["edited"] and side is not None:
+            e["player2_id"] = keepers.at(stints, not side, e["frame"])
+        if e["type"] == "shot" and side is not None and e["x"] is not None:
+            goal = m["length"] if direction(side, e["frame"], m["bibs_attack"], m["switch_frame"]) > 0 else 0
+            e["goal_x"] = goal
+            e["xg"] = round(xg.xg(e["x"], e["y"], goal, m["width"], m["goal_width"]), 3)
+    # ratings only need names for people in a moment, so ask about those first.
+    # A pass is worth 0.02, so passes alone are not worth a question.
+    live = [e for e in ev if e["status"] != "rejected" and not e["edited"] and e["type"] != "pass"]
+    blank = {t for e in live for t, p in ((e["track"], e["player_id"]), (e["track2"], e["player2_id"])) if t and not p}
+    for q in qs:
+        q["needed"] = q["track"] in blank if q["kind"] == "who" else any(
+            t in (q["track"], q["track2"]) and q["frame"] <= e["frame"] < q["frame"] + 20 * config.FPS
+            for e in live for t in (e["track"], e["track2"]))
+    out.update(events=ev, labels={t: l for t, l in labels.items() if l}, questions=qs,
+               bibs={t: k["bib"] for t, k in d["tracks"].items()},
+               first_frame=d["samples"][0][0], samples=len(d["samples"]), named=bool(names))
+    # kept so the matches list doesn't have to open every match
+    stats, score = rate(out)
+    best = sorted(({"name": p["name"], "bib": bool(p["bib"]), **stats[p["id"]]} for p in players), key=lambda p: -p["raw"])
+    db.update("matches", mid, summary=json.dumps({"score": score, "players": best, "counted": sum(e["status"] == "confirmed" for e in ev)}))
+    return out
+
+
+def rate(s):
+    ok = [e for e in s["events"] if e["status"] == "confirmed"]
+    return ratings.rate(ok, s["players"], lambda b, f: keepers.at(s["keepers"], b, f))
+
+
+# ---------- app ----------
+@app.get("/api/version")
+def version():
+    return {"name": NAME, "version": VERSION}
+
+
+@app.get("/api/busy")
+def busy():
+    """The window asks this before closing, so a long job isn't lost by accident."""
+    return {"busy": bool(db.rows("select id from matches where status in ('converting','analysing')"))}
+
+
+# ---------- matches ----------
+@app.get("/api/matches")
+def matches():
+    ms = db.rows("select id,name,played,status,progress,message,summary from matches order by played desc, id desc")
+    table = {}
+    for m in ms:
+        kept = m.pop("summary")
+        if m["status"] != "ready":
+            continue
+        if not kept:
+            state(m["id"])
+            kept = db.one("select summary from matches where id=?", m["id"])["summary"]
+        r = json.loads(kept)
+        m["score"] = r["score"]
+        m["best"] = r["players"][0] if r["counted"] and r["players"] else None
+        m["top"] = r["players"][:5] if m["best"] else []
+        if not m["best"]:
+            continue
+        for p in r["players"]:
+            t = table.setdefault(p["name"].strip().lower(), {"name": p["name"], "games": 0, "total": 0, "goals": 0, "assists": 0, "best": 0, "motm": 0, "history": []})
+            t["games"] += 1
+            t["total"] += p["rating"]
+            t["goals"] += p["goal"]
+            t["assists"] += p["assist"]
+            t["best"] = max(t["best"], p["rating"])
+            t["motm"] += p is r["players"][0]
+            t["history"].append({**p, "match": m["id"], "name": m["name"], "played": m["played"], "score": r["score"]})
+    season = sorted(({**t, "rating": round(t["total"] / t["games"], 2)} for t in table.values()), key=lambda t: -t["rating"])
+    return {"matches": ms, "season": season}
+
+
+@app.post("/api/matches")
+def new_match(b: dict = Body(...)):
+    try:
+        L, W, G = float(b["length"]), float(b["width"]), float(b["goal_width"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "Enter the pitch length, width and goal width in metres.")
+    if not (10 <= L <= 130 and 8 <= W <= 100 and 1 <= G < W):
+        raise HTTPException(400, "Those pitch sizes don't look right. Use metres.")
+    return {"id": db.insert("matches", name=(b.get("name") or "Match").strip()[:80],
+                            played=b.get("played") or str(date.today()), length=L, width=W, goal_width=G,
+                            view="side" if b.get("view") == "side" else "end")}
+
+
+@app.put("/api/matches/{mid}/video")
+async def upload(mid: int, request: Request):
+    if match(mid)["status"] not in ("new", "failed"):
+        raise HTTPException(409, "This match already has a video.")
+    path = pipeline.folder(mid) / "upload"
+    with open(path, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    db.update("matches", mid, status="converting", progress=0, message="Getting the video ready")
+    pipeline.jobs.put(("convert", mid))
+    return {"ok": True}
+
+
+@app.get("/api/matches/{mid}/video")
+def get_video(mid: int):
+    if not pipeline.video(mid).exists():
+        raise HTTPException(404, "No video yet.")
+    return FileResponse(pipeline.video(mid), media_type="video/mp4")
+
+
+@app.get("/api/matches/{mid}")
+def get_state(mid: int):
+    return state(mid)
+
+
+@app.delete("/api/matches/{mid}")
+def delete_match(mid: int):
+    if match(mid)["status"] in ("converting", "analysing"):
+        raise HTTPException(409, "Wait for this match to finish processing before deleting it.")
+    db.run("delete from matches where id=?", mid)
+    pipeline._cache.pop(mid, None)
+    shutil.rmtree(pipeline.folder(mid), ignore_errors=True)
+    return {"ok": True}
+
+
+@app.post("/api/matches/{mid}/bib-colour")
+def bib_colour(mid: int, b: dict = Body(...)):
+    img = pipeline.frame_at(mid, int(b["frame"]))
+    if img is None:
+        raise HTTPException(400, "Couldn't read that frame. Move the video a little and try again.")
+    lab = teams.patch_lab(img, b["x"], b["y"])
+    db.update("matches", mid, bib_lab=lab)
+    import cv2
+    import numpy as np
+    c = cv2.cvtColor(np.uint8([[lab]]), cv2.COLOR_LAB2RGB)[0, 0]
+    return {"bib_lab": lab, "rgb": [int(v) for v in c]}
+
+
+@app.patch("/api/matches/{mid}")
+def edit_match(mid: int, b: dict = Body(...)):
+    m = match(mid)
+    allowed = {"name", "played", "corners", "bibs_attack", "switch_frame", "start_frame", "end_frame",
+               "length", "width", "goal_width"}
+    b = {k: v for k, v in b.items() if k in allowed}
+    if b.get("corners"):
+        try:
+            pitch = Pitch(b["corners"], m["length"], m["width"], m["goal_width"], m["view"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if pitch.error > 40 * (m["h"] or 1080) / 1080:
+            raise HTTPException(400, "One of the points looks out of place. Check each one is where the diagram says.")
+    db.update("matches", mid, **b)
+    if m["status"] == "ready" and {"bibs_attack", "switch_frame"} & b.keys():
+        pipeline.find_events(mid)
+    return state(mid)
+
+
+@app.post("/api/matches/{mid}/analyse")
+def analyse(mid: int):
+    m = match(mid)
+    if not m["corners"] or not m["bib_lab"]:
+        raise HTTPException(400, "Mark the pitch and click a bib first.")
+    if m["status"] in ("converting", "analysing"):
+        raise HTTPException(409, "Already running.")
+    db.update("matches", mid, status="analysing", progress=0, message="Waiting to start")
+    pipeline.jobs.put(("analyse", mid))
+    return {"ok": True}
+
+
+@app.get("/api/matches/{mid}/tracks/{part}")
+def tracks(mid: int, part: int):
+    """Dots for one minute of video at a time."""
+    d = pipeline.load(mid)
+    if not d:
+        raise HTTPException(404, "Not analysed yet.")
+    n = 60 * config.FPS
+    return [s for s in d["samples"] if part * n <= s[0] < (part + 1) * n]
+
+
+@app.post("/api/demo")
+def demo():
+    """Loads the fake match that comes with the app, with everyone already named."""
+    src = config.ROOT / "demo"
+    if not (src / "detections.npz").exists():
+        raise HTTPException(404, "The demo files are missing.")
+    t = json.loads((src / "truth.json").read_text())
+    mid = db.insert("matches", name="Demo match", played=str(date.today()), length=t["length"], width=t["width"],
+                    goal_width=t["goal_width"], view=t["view"], corners=t["marks"], detector="demo", status="converting",
+                    message="Getting the video ready")
+    for f, to in (("demo.mp4", "upload"), ("detections.npz", "detections.npz")):
+        shutil.copy(src / f, pipeline.folder(mid) / to)
+    pipeline.jobs.put(("demo", mid))
+    return {"id": mid}
+
+
+# ---------- players and names ----------
+@app.post("/api/matches/{mid}/players")
+def add_player(mid: int, b: dict = Body(...)):
+    name = (b.get("name") or "").strip()[:40]
+    if not name:
+        raise HTTPException(400, "Type a name first.")
+    top = db.one("select max(number) n from players where match_id=?", match(mid)["id"])["n"] or 0
+    db.insert("players", match_id=mid, name=name, bib=int(bool(b.get("bib"))), number=top + 1)
+    return state(mid)
+
+
+@app.patch("/api/players/{pid}")
+def edit_player(pid: int, b: dict = Body(...)):
+    p = db.one("select * from players where id=?", pid)
+    if not p:
+        raise HTTPException(404, "That player doesn't exist.")
+    db.update("players", pid, **{k: v for k, v in b.items() if k in ("name", "bib", "number")})
+    return state(p["match_id"])
+
+
+@app.delete("/api/players/{pid}")
+def drop_player(pid: int):
+    p = db.one("select * from players where id=?", pid)
+    if not p:
+        raise HTTPException(404, "That player doesn't exist.")
+    db.run("delete from names where player_id=?", pid)
+    db.run("update events set player_id=null where player_id=?", pid)
+    db.run("update events set player2_id=null where player2_id=?", pid)
+    db.run("delete from players where id=?", pid)
+    return state(p["match_id"])
+
+
+@app.post("/api/matches/{mid}/name")
+def name_track(mid: int, b: dict = Body(...)):
+    """Say who a dot is from this frame on. If that player was on another dot,
+    the two dots trade names, which is what a mix-up needs."""
+    s, d = state(mid), pipeline.load(mid)
+    track, frame, pid = int(b["track"]), int(b["frame"]), b.get("player_id")
+    if not d or track not in d["tracks"]:
+        raise HTTPException(404, "That dot isn't there any more.")
+    if pid is not None and pid not in {p["id"] for p in s["players"]}:
+        raise HTTPException(400, "That player isn't in this match.")
+    old = identity.label_at(s["labels"], track, frame)
+    if pid is not None and pid != old:
+        for t in s["labels"]:
+            if t != track and d["tracks"][t]["end"] >= frame and identity.label_at(s["labels"], t, frame) == pid:
+                db.insert("names", match_id=mid, track=t, frame=frame, player_id=old)
+    db.insert("names", match_id=mid, track=track, frame=frame, player_id=pid)
+    return state(mid)
+
+
+@app.post("/api/matches/{mid}/checked")
+def close_call_ok(mid: int, b: dict = Body(...)):
+    """The person looked at a close call. swap=true means the names had crossed."""
+    match(mid)
+    if b.get("swap"):
+        s = state(mid)
+        pb = identity.label_at(s["labels"], b["b"], b["frame"])
+        name_track(mid, {"track": b["a"], "frame": b["frame"], "player_id": pb})
+    db.insert("checked", match_id=mid, frame=b["frame"], a=b["a"], b=b["b"])
+    return state(mid)
+
+
+# ---------- who's in goal ----------
+def own_list(mid, bib):
+    """Turn the worked-out list into a typed one before changing it."""
+    for k in state(mid)["keepers"]:
+        if k["bib"] == bib and k["guess"]:
+            db.insert("stints", match_id=mid, bib=int(bib), frame=k["frame"], player_id=k["player_id"])
+
+
+@app.post("/api/matches/{mid}/keepers")
+def keeper_change(mid: int, b: dict = Body(...)):
+    p = db.one("select * from players where id=? and match_id=?", b.get("player_id"), match(mid)["id"])
+    if not p:
+        raise HTTPException(400, "Pick who went in goal.")
+    own_list(mid, bool(p["bib"]))
+    db.run("delete from stints where match_id=? and bib=? and abs(frame-?)<?", mid, p["bib"], int(b["frame"]), 10 * config.FPS)
+    db.insert("stints", match_id=mid, bib=p["bib"], frame=int(b["frame"]), player_id=p["id"])
+    return state(mid)
+
+
+@app.post("/api/matches/{mid}/keepers/remove")
+def keeper_remove(mid: int, b: dict = Body(...)):
+    own_list(mid, bool(b["bib"]))
+    db.run("delete from stints where match_id=? and bib=? and frame=?", mid, int(bool(b["bib"])), int(b["frame"]))
+    return state(mid)
+
+
+# ---------- moments ----------
+TYPES = {"shot": ("goal", "saved", "off", "blocked"), "pass": ("good", "bad"), "dribble": ("good", "bad"),
+         "tackle": ("good",), "interception": ("good",), "error": ("good",), "own_goal": ("good",)}
+
+
+@app.post("/api/matches/{mid}/events")
+def add_event(mid: int, b: dict = Body(...)):
+    match(mid)
+    if b.get("type") not in TYPES:
+        raise HTTPException(400, "Unknown type of moment.")
+    f, pid = int(b["frame"]), b.get("player_id")
+    x, y = b.get("x"), b.get("y")
+    d = pipeline.load(mid)
+    if x is None and d:
+        i = min(range(len(d["samples"])), key=lambda i: abs(d["samples"][i][0] - f))
+        labels = state(mid)["labels"]
+        for q in d["samples"][i][1]:
+            if pid and identity.label_at(labels, q[0], f) == pid:
+                x, y = q[5], q[6]
+        if x is None and d["samples"][i][2]:
+            x, y = d["samples"][i][2]
+    db.insert("events", match_id=mid, frame=f, type=b["type"], outcome=b.get("outcome") or TYPES[b["type"]][0],
+              player_id=pid, player2_id=b.get("player2_id"), edited=1, x=x, y=y, status=b.get("status") or "confirmed")
+    return state(mid)
+
+
+@app.patch("/api/events/{eid}")
+def edit_event(eid: int, b: dict = Body(...)):
+    e = db.one("select * from events where id=?", eid)
+    if not e:
+        raise HTTPException(404, "That moment doesn't exist.")
+    up = {k: b[k] for k in ("type", "outcome", "player_id", "player2_id", "x", "y", "status") if k in b}
+    if up.get("type", e["type"]) not in TYPES:
+        raise HTTPException(400, "Unknown type of moment.")
+    if {"player_id", "player2_id"} & up.keys() and not e["edited"]:
+        now = next(k for k in state(e["match_id"])["events"] if k["id"] == eid)
+        up = {"player_id": now["player_id"], "player2_id": now["player2_id"], **up, "edited": 1}
+    db.update("events", eid, **up)
+    return state(e["match_id"])
+
+
+@app.post("/api/matches/{mid}/confirm-all")
+def confirm_all(mid: int, b: dict = Body(...)):
+    """Only accepts suggestions that already have a named player."""
+    for e in state(mid)["events"]:
+        if e["status"] == "suggested" and e["type"] == b["type"] and e["player_id"]:
+            db.update("events", e["id"], status="confirmed")
+    return state(mid)
+
+
+# ---------- match page ----------
+def report(mid):
+    s = state(mid)
+    m, d = s["match"], pipeline.load(mid)
+    ev = [e for e in s["events"] if e["status"] == "confirmed"]
+    stats, score = rate(s)
+    end = d["samples"][-1][0] if d else 0
+    goal_time = keepers.seconds(s["keepers"], end, config.FPS)
+    L, W = m["length"], m["width"]
+    nx, ny = 24, 16
+    heat = {p["id"]: [[0] * nx for _ in range(ny)] for p in s["players"]}
+    spot = {p["id"]: [0, 0, 0] for p in s["players"]}
+    bib = {p["id"]: bool(p["bib"]) for p in s["players"]}
+    if d:
+        for f, dots, _ in d["samples"][::max(1, len(d["samples"]) // 9000)]:
+            for q in dots:
+                p = identity.label_at(s["labels"], q[0], f)
+                if p not in heat:
+                    continue
+                x, y = q[5], q[6]
+                if direction(bib[p], f, m["bibs_attack"], m["switch_frame"]) < 0:
+                    x, y = L - x, W - y          # everyone shown attacking right
+                heat[p][min(ny - 1, max(0, int(y / W * ny)))][min(nx - 1, max(0, int(x / L * nx)))] += 1
+                spot[p][0] += x
+                spot[p][1] += y
+                spot[p][2] += 1
+    players = []
+    for p in s["players"]:
+        n = spot[p["id"]][2]
+        players.append({**p, **stats[p["id"]], "in_goal": round(goal_time[p["id"]] / 60),
+                        "why": ratings.explain(stats[p["id"]], sum(score.values())), "heat": heat[p["id"]],
+                        "spot": [spot[p["id"]][0] / n, spot[p["id"]][1] / n] if n else None})
+    players.sort(key=lambda p: -p["raw"])
+    return {"match": {k: m[k] for k in ("id", "name", "played", "length", "width", "goal_width")},
+            "score": score, "players": players, "events": ev, "fps": config.FPS,
+            "waiting": sum(e["status"] == "suggested" for e in s["events"])}
+
+
+@app.get("/api/matches/{mid}/report")
+def get_report(mid: int):
+    return report(mid)
+
+
+@app.get("/api/matches/{mid}/report.html")
+def share(mid: int):
+    """One file with everything inside, to send to the group chat."""
+    r = report(mid)
+    data = json.dumps(r).replace("<", "\\u003c")
+    import base64
+    font = base64.b64encode((STATIC / "fonts" / "archivo.woff2").read_bytes()).decode()
+    css = (STATIC / "style.css").read_text("utf8").replace("/static/fonts/archivo.woff2", "data:font/woff2;base64," + font)
+    css = "\n".join(line for line in css.splitlines() if "archivo-italic" not in line)      # only the app's own name uses it
+    js = (STATIC / "report.js").read_text("utf8")
+    title = r["match"]["name"].replace("&", "&amp;").replace("<", "&lt;")
+    html = (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f'<title>{title}</title><style>{css}</style><body class="share"><main id="page"></main><script>{js}\n'
+            f'renderReport(document.getElementById("page"), {data}, true)</script></body></html>')
+    return HTMLResponse(html, headers={"Content-Disposition": f'attachment; filename="cagescore-match-{mid}.html"'})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")

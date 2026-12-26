@@ -1,0 +1,28 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install uv pytest httpx -r requirements.txt
+      - run: python -m pytest tests
+      - name: Check the tag matches the version
+        shell: bash
+        run: test "v$(node -p "require('./desktop/package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+        working-directory: desktop
+      - run: python scripts/bundle_python.py
+        working-directory: desktop
+      - run: npm run release
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

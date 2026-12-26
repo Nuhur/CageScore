@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn>=0.30
+numpy>=1.26
+scipy>=1.11
+opencv-python>=4.9
+imageio-ffmpeg>=0.5
+onnxruntime-directml>=1.20; sys_platform == "win32"
+onnxruntime>=1.20; sys_platform != "win32"

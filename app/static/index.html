@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CageScore</title>
+<link rel="icon" href="/static/icon-small.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script>try { document.documentElement.dataset.theme = localStorage.theme || "dark"; } catch {}</script>
+</head>
+<body>
+<aside class="rail">
+  <a href="#/" class="brand"><img src="/static/icon.svg" alt="" width="38" height="38"><span>Cage<b>Score</b></span></a>
+  <a href="#/new" class="btn main wide" id="railadd"></a>
+  <nav id="rail"></nav>
+  <div class="foot">
+    <div id="update"></div>
+    <div class="row between"><span class="soft small" id="ver"></span><button class="icon" id="theme" aria-label="Switch between light and dark"></button></div>
+  </div>
+</aside>
+<div class="stage">
+  <header class="bar"><div id="nav"></div></header>
+  <main id="page"></main>
+</div>
+<dialog id="ask"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/report.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

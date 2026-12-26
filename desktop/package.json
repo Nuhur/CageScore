@@ -1,0 +1,44 @@
+{
+  "name": "cagescore",
+  "productName": "CageScore",
+  "version": "1.0.0",
+  "description": "Match ratings for your own games",
+  "author": "Nuhur",
+  "license": "AGPL-3.0-only",
+  "main": "main.js",
+  "repository": { "type": "git", "url": "https://github.com/Nuhur/CageScore.git" },
+  "scripts": {
+    "start": "electron .",
+    "bundle": "python scripts/bundle_python.py",
+    "build": "electron-builder --win --x64 --publish never",
+    "release": "electron-builder --win --x64 --publish always"
+  },
+  "dependencies": { "electron-updater": "6.8.11" },
+  "devDependencies": { "electron": "45.8.2", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "com.nuhur.cagescore",
+    "productName": "CageScore",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "loading.html", "build/icon.png"],
+    "extraResources": [
+      { "from": "bundle/python", "to": "python" },
+      { "from": "../app", "to": "backend/app", "filter": ["**/*", "!**/__pycache__/**"] },
+      { "from": "../demo", "to": "backend/demo" },
+      { "from": "../models", "to": "backend/models" },
+      { "from": "../serve.py", "to": "backend/serve.py" },
+      { "from": "../LICENSE", "to": "LICENSE" }
+    ],
+    "win": { "target": "nsis", "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CageScore",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "CageScore-Setup-${version}.${ext}"
+    },
+    "electronLanguages": ["en-GB", "en-US"],
+    "publish": { "provider": "github", "owner": "Nuhur", "repo": "CageScore", "releaseType": "release" }
+  }
+}
