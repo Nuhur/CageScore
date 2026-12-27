@@ -113,6 +113,23 @@ class Original:
         self.p.wait()
 
 
+def all_over(path, seconds, start, looks=40):
+    """(frame, before, after) from evenly spread moments, for spotting what never moves."""
+    grey = lambda im: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+    cap = cv2.VideoCapture(str(path))
+    skip = max(1, round((cap.get(cv2.CAP_PROP_FPS) or config.FPS) / config.FPS))      # a 60 a second original
+    for t in np.linspace(start + 1, max(start + 1, seconds - 1), looks):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+        got = []
+        for i in range(2 * skip + 1):
+            ok, f = cap.read() if i % skip == 0 else (cap.grab(), None)
+            if ok and f is not None:
+                got.append(f)
+        if len(got) == 3:
+            yield got[1], grey(got[0]), grey(got[2])
+    cap.release()
+
+
 def far_part(pitch, w, h):
     """Where in the picture the ball would be under 11 pixels wide at 1080p, as
     fractions with some room for it to be in the air. None if nowhere is."""
@@ -204,6 +221,9 @@ def analyse(mid):
     else:
         cap = cv2.VideoCapture(str(video(mid)))
         cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+    if det.ball_finder and (end - start) / config.FPS > 120:      # too short and a resting ball would count as litter
+        db.update("matches", mid, message="Learning what's litter and what's the ball")
+        det.ball_finder.learn_litter(all_over(sharp if sharp.exists() else video(mid), end / config.FPS, start / config.FPS), det.far)
     t0 = time.time()
     for f, full, before, after in looks(cap, start, end, det.ball_finder):
         t = f / config.FPS
@@ -314,8 +334,26 @@ def load_demo(mid):
     gap = np.linalg.norm(np.array([[p["x"], p["y"]] for p in c["people"]])[:, None] - np.array(t["positions"][c["frame"]])[None], axis=2)
     for i, j in zip(*linear_sum_assignment(gap)):
         c["people"][i]["player"] = ids[j]
+    pitch = Pitch(m["corners"], m["length"], m["width"], m["goal_width"], m["view"])
+    for j in set(range(n)) - {ids.index(p["player"]) for p in c["people"] if p["player"]}:      # hidden behind someone just then
+        x, y = t["positions"][c["frame"]][j]
+        px, py = pitch.to_pixels([[x, y]])[0]
+        tall = min(c["people"], key=lambda p: abs(p["box"][3] - py))["box"]
+        w, h = (tall[2] - tall[0]) / 2, tall[3] - tall[1]
+        c["people"].append({"box": [round(float(v)) for v in (px - w, py - h, px + w, py)], "x": x, "y": y, "bib": j < n // 2, "player": ids[j], "added": True})
     db.update("matches", mid, cast=c, status="analysing")
     analyse(mid)
+    # anyone hidden at that moment gets named as soon as they're seen
+    d, named = load(mid), {r["player_id"] for r in db.rows("select player_id from names where match_id=?", mid)}
+    taken = {r["track"] for r in db.rows("select track from names where match_id=?", mid)}
+    for j in (j for j in range(n) if ids[j] not in named):
+        for f, dots, _ in d["samples"]:
+            near = [(float(np.hypot(q[5] - t["positions"][f][j][0], q[6] - t["positions"][f][j][1])), q[0]) for q in dots
+                    if q[0] not in taken and d["tracks"][q[0]]["n"] >= 25 and d["tracks"][q[0]]["bib"] == (j < n // 2)]
+            if near and min(near)[0] < 1:
+                db.insert("names", match_id=mid, track=min(near)[1], frame=f, player_id=ids[j])
+                taken.add(min(near)[1])
+                break
 
 
 def worker():

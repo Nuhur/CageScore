@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.0
+
+- Ignores litter, worn turf and lights. It looks across the whole match first, and anything that never moves can't be the ball
+- Ball finder trained on a real game filmed from a corner, so it's better with small far away balls, and red ones
+- Trained on real floodlit games, so it finds the ball a lot better at night and is fooled less by car lights and floodlight reflections
+- Less likely to think bright boots and shirt logos are the ball
+- New line-up on the match page: a clean pitch in formation, with photos or a player figure, ratings, goals, assists and each team's average
+- Rating colours go red, orange, yellow, green, light blue and blue
+- Everyone in the teams shows on the match page. Anyone it couldn't follow gets a dash instead of a rating
+- Says who's missing a name before tracking starts
+- Clicking a player gives a small press and a bold name, not a giant circle
+
 ## 1.6.0
 
 - The score, scorers, assists, times and ratings show as soon as tracking finishes. Nothing needs checking first

@@ -81,12 +81,13 @@ class BallFinder:
     before and after in grey, so a moving ball stands out even when it is a few
     dim pixels under floodlights. Returns the centre of each likely spot."""
     LIKELY = .15
-    MOST = 6
+    MOST = 40
 
     def __init__(self, path, device=None):
         self.net = open_model(path, device)
         i = self.net.get_inputs()[0]
         self.input, (self.h, self.w) = i.name, i.shape[2:]
+        self.litter = np.zeros((0, 2))          # as fractions of the picture
 
     def __call__(self, frame, before, after, far=None):
         """far: the part of a 4K picture (x0, y0, x1, y1, as fractions) where the
@@ -111,7 +112,33 @@ class BallFinder:
                 if all(math.hypot(q[0] - k[0], q[1] - k[1]) > 10 / z for k in keep):
                     keep.append(q)
             found = np.array(keep[:self.MOST]).reshape(-1, 3)
+        if len(self.litter) and len(found):
+            gap = np.linalg.norm(found[:, None, :2] - self.litter[None] * [W, H], axis=2).min(1)
+            found = found[gap > 11 * H / 1080]
         return found
+
+    def learn_litter(self, looks, far=None):
+        """Bits of rubbish, worn turf and lights look like a ball but never move. Given
+        (frame, before, after) from all over the match, remembers every spot that keeps
+        turning up in the same place. The camera has to stay still."""
+        self.litter = np.zeros((0, 2))
+        spots, n = [], 0
+        for frame, before, after in looks:
+            H, W = frame.shape[:2]
+            spots += [(x / W, y / H, n, c) for x, y, c in self(frame, before, after, far)]
+            n += 1
+        if n < 12 or not spots:
+            return
+        spots = np.array(spots)
+        left, out = np.ones(len(spots), bool), []
+        for i in np.argsort(-spots[:, 3]):
+            if not left[i]:
+                continue
+            near = np.hypot(*((spots[:, :2] - spots[i, :2]) * [W, H]).T) < 9 * H / 1080
+            left &= ~near
+            if len(set(spots[near, 2])) >= max(4, .2 * n):
+                out.append(np.median(spots[near, :2], axis=0))
+        self.litter = np.array(out).reshape(-1, 2)
 
     def _look(self, layers):
         h, w = layers[0].shape[:2]

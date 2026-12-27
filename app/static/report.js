@@ -1,10 +1,16 @@
 // The match page. Also gets copied into the shareable file, so it stands alone.
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const clock = (f, fps) => { if (f < 0) return ""; const s = Math.floor(f / fps); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
-// 6.0 is where everyone starts, so it's a neutral grey rather than a warning colour
-const rateColour = r => r >= 9 ? "#3b6cf0" : r >= 8 ? "#0b8577" : r >= 7 ? "#25843f" : r >= 6.5 ? "#e0b13a" : r >= 6 ? "#5a6b7d" : "#cf3f3f";
+const rateColour = r => r >= 9 ? "#3f5bff" : r >= 8 ? "#0f9fc0" : r >= 7 ? "#10b53a" : r >= 6.5 ? "#d3a200" : r >= 6 ? "#e0700f" : "#d93636";
 const rate = r => `<span class="rate ${r >= 6.5 && r < 7 ? "dark" : ""}" style="background:${rateColour(r)}">${r.toFixed(1)}</span>`;
 const initials = n => { const w = String(n).trim().split(/\s+/); return esc(((w[0] || "?")[0] + (w[1] ? w[1][0] : (w[0] || "")[1] || "")).toUpperCase()); };
+// football, boot and star from Material Design Icons by Pictogrammers, Apache 2.0
+const MARK = {
+  ball: "M16.93 17.12L16.13 15.76L17.59 11.39L19 10.92L20 11.67C20 11.7 20 11.75 20 11.81C20 11.88 20.03 11.94 20.03 12C20.03 13.97 19.37 15.71 18.06 17.21L16.93 17.12M9.75 15L8.38 10.97L12 8.43L15.62 10.97L14.25 15H9.75M12 20.03C11.12 20.03 10.29 19.89 9.5 19.61L8.81 18.1L9.47 17H14.58L15.19 18.1L14.5 19.61C13.71 19.89 12.88 20.03 12 20.03M5.94 17.21C5.41 16.59 4.95 15.76 4.56 14.75C4.17 13.73 3.97 12.81 3.97 12C3.97 11.94 4 11.88 4 11.81C4 11.75 4 11.7 4 11.67L5 10.92L6.41 11.39L7.87 15.76L7.07 17.12L5.94 17.21M11 5.29V6.69L7 9.46L5.66 9.04L5.24 7.68C5.68 7 6.33 6.32 7.19 5.66S8.87 4.57 9.65 4.35L11 5.29M14.35 4.35C15.13 4.57 15.95 5 16.81 5.66C17.67 6.32 18.32 7 18.76 7.68L18.34 9.04L17 9.47L13 6.7V5.29L14.35 4.35M4.93 4.93C3 6.89 2 9.25 2 12S3 17.11 4.93 19.07 9.25 22 12 22 17.11 21 19.07 19.07 22 14.75 22 12 21 6.89 19.07 4.93 14.75 2 12 2 6.89 3 4.93 4.93Z",
+  boot: "M21 8C20.76 8 20.53 8 20.3 8L20.25 7.97C18.14 7.84 16.38 7.17 15.53 6.23L14 7C13.95 7.1 13.89 7.19 13.84 7.28C14.55 7.89 15 8.65 15 9.5C15 9.83 14.91 10.14 14.79 10.45L12.92 8.58C12.7 8.83 12.47 9.07 12.22 9.29L14.25 11.32C14.04 11.57 13.8 11.79 13.5 12L11.43 9.91C11.14 10.11 10.85 10.28 10.55 10.45L12.58 12.5C12.25 12.63 11.89 12.74 11.5 12.82L9.59 10.91C9.25 11.05 8.91 11.18 8.56 11.29L10.26 13C10.17 13 10.09 13 10 13C8.5 13 7.2 12.54 6.28 11.82C5.46 11.95 4.68 12 4 12C2 12 2 15 2 15V15C2 16.11 2.89 17 4 17H4V18C4 18.55 4.45 19 5 19S6 18.55 6 18V17H7V18C7 18.55 7.45 19 8 19S9 18.55 9 18V17H10V18C10 18.55 10.45 19 11 19S12 18.55 12 18V17H15V18C15 18.55 15.45 19 16 19S17 18.55 17 18V17H18V18C18 18.55 18.45 19 19 19S20 18.55 20 18V17H21C21 17 22 17 22 12.5C22 9 21 8 21 8Z",
+  star: "M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z",
+};
+const mark = (k, t) => `<svg class="mk" viewBox="0 0 24 24" role="img" aria-label="${t}"><path d="${MARK[k]}"/></svg>`;
 const PHOTO = {};         // name in small letters: picture address, filled in by the app
 const face = (p, big) => { const pic = PHOTO[String(p.name).toLowerCase()]; return `<span class="face ${p.bib == null ? "" : p.bib ? "bib" : "non"} ${big ? "big" : ""} ${pic ? "pic" : ""}">${pic ? `<img src="${pic}" alt="">` : initials(p.name)}</span>`; };
 const chip = p => `<span class="chip ${p.bib ? "bib" : "non"}">${p.number}</span>`;
@@ -18,6 +24,12 @@ function pitchLines(L, W, G) {
     <rect width="${L}" height="${W}"/><path d="M${L / 2} 0V${W}"/><circle cx="${L / 2}" cy="${W / 2}" r="${W * .125}"/>
     <rect y="${W / 2 - half}" width="${box}" height="${half * 2}"/><rect x="${L - box}" y="${W / 2 - half}" width="${box}" height="${half * 2}"/>
     <path stroke-opacity=".95" stroke-width="${L / 110}" d="M0 ${W / 2 - G / 2}v${G}M${L} ${W / 2 - G / 2}v${G}"/></g>`;
+}
+
+// Just the lines, thin and faint, for the line-up
+function plainPitch(L, W, G) {
+  const box = L * .13, half = W * .27, small = L * .05, g = W * .14;
+  return `<g fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="${L / 620}"><rect width="${L}" height="${W}" rx="${L / 130}"/><path d="M${L / 2} 0V${W}"/><circle cx="${L / 2}" cy="${W / 2}" r="${W * .15}"/>${[0, 1].map(e => `<rect x="${e ? L - box : 0}" y="${W / 2 - half}" width="${box}" height="${half * 2}"/><rect x="${e ? L - small : 0}" y="${W / 2 - g}" width="${small}" height="${g * 2}"/>`).join("")}</g>`;
 }
 
 // One picture with the score, everyone's rating and the highlights
@@ -62,7 +74,7 @@ async function sharePicture(d) {
 // what a key moment says
 function momentText(e, name) {
   const a = name(e.player_id), b = e.player2_id ? name(e.player2_id) : "";
-  return e.type === "own_goal" ? ["Own goal", a, ""] : e.outcome === "goal" ? ["Goal", a, b ? `Assist ${b}` : ""] : e.outcome === "saved" ? ["Save", b || "Keeper", e.player_id ? `from ${a}` : ""] : [(e.xg || 0) >= .35 ? "Big miss" : "Shot", a, e.outcome === "off" ? "Off target" : "Blocked"];
+  return e.type === "own_goal" ? ["Own goal", a, ""] : e.outcome === "goal" ? ["Goal", a, b ? `${mark("boot", "Assist")}${b}` : ""] : e.outcome === "saved" ? ["Save", b || "Keeper", e.player_id ? `from ${a}` : ""] : [(e.xg || 0) >= .35 ? "Big miss" : "Shot", a, e.outcome === "off" ? "Off target" : "Blocked"];
 }
 function renderReport(el, d, shared, tools) {
   const { length: L, width: W, goal_width: G } = d.match, k = L / 36;
@@ -83,24 +95,40 @@ function renderReport(el, d, shared, tools) {
       return `<defs><filter id="b" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${.9 * k}"/></filter><clipPath id="c"><rect width="${L}" height="${W}"/></clipPath></defs><g clip-path="url(#c)"><g filter="url(#b)">` +
         p.heat.map((r, y) => r.map((v, x) => v ? `<rect x="${x * cw}" y="${y * ch}" width="${cw}" height="${ch}" fill="#ff8c32" opacity="${Math.min(1, 1.4 * Math.sqrt(v / m)).toFixed(2)}"/>` : "").join("")).join("") + "</g></g>";
     }
-    // bibs shown attacking right, the others mirrored so both teams face each other
-    const size = d.players.length > 10 ? .8 : 1;
-    const at = d.players.filter(p => p.spot).map(p => ({ p, x: p.bib ? p.spot[0] : L - p.spot[0], y: p.bib ? p.spot[1] : W - p.spot[1] }));
-    for (let n = 0; n < 160; n++) for (const a of at) for (const b of at) {      // nudge apart anyone overlapping
-      const dx = b.x - a.x || .01, dy = b.y - a.y || .01, need = k * 4.1 * size, gap = Math.hypot(dx, dy * .85);
-      if (a !== b && gap < need) { const m = (need - gap) / gap * .25; a.x -= dx * m; a.y -= dy * m; b.x += dx * m; b.y += dy * m; }
-      for (const q of [a, b]) { q.x = Math.max(1.6 * k, Math.min(L - 1.6 * k, q.x)); q.y = Math.max(1.6 * k, Math.min(W - 2.2 * k, q.y)); }
+    // Both teams lined up in their formation, bibs on the left. Picked slots win, otherwise it's
+    // worked out from how far up the pitch each player stood on average.
+    const out = [];
+    for (const bib of [true, false]) {
+      const team = d.players.filter(p => !!p.bib === bib), rows = [1, ...(d.shapes?.[bib ? "b" : "n"] || "3-2-1").split("-").map(Number)], spots = [];
+      rows.forEach((n, r) => { for (let i = 0; i < n; i++) spots.push({ row: r, y: { 1: [.5], 2: [.3, .7], 3: [.17, .5, .83] }[n][i] }); });
+      const up = p => bib ? p.spot[0] : L - p.spot[0], side = p => p.spot ? bib ? p.spot[1] : W - p.spot[1] : W / 2, left = [];
+      for (const p of team) p.slot != null && spots[p.slot] && !spots[p.slot].p ? spots[p.slot].p = p : left.push(p);
+      left.sort((a, b) => (a.spot ? up(a) : L / 4) - (b.spot ? up(b) : L / 4));
+      if (left.length === team.length) { let k = 0; rows.forEach((n, r) => { const line = left.slice(k, k += n).sort((a, b) => side(a) - side(b)), at = spots.filter(q => q.row === r); line.forEach((p, i) => at[i].p = p); }); left.splice(0, k); }
+      for (const p of left) (spots.find(q => !q.p) || spots[spots.push({ row: 2, y: .06 }) - 1]).p = p;
+      const x = [.065, .19, .32, .44];
+      for (const q of spots) if (q.p) out.push({ p: q.p, x: (bib ? x[q.row] : 1 - x[q.row]) * L, y: (bib ? q.y : 1 - q.y) * W });
     }
-    return at.map(({ p, x, y }) => `<g data-p="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}, ${p.rating.toFixed(1)}" transform="translate(${x} ${y}) scale(${k * 1.15 * size})">
-        ${who === p.id ? `<circle r="1.75" fill="#fff" opacity=".18"/>` : ""}
-        ${p.bib ? `<path d="${BIB}" fill="var(--bib)"/>` : `<circle r="1.12" fill="#e6ecf4"/>`}
-        <text y=".5" text-anchor="middle" font-size=".95" font-weight="800" fill="${p.bib ? "var(--bib-ink)" : "#10151c"}">${p.number}</text>
-        <rect x=".62" y="-1.85" width="1.8" height="1.08" rx=".32" fill="${rateColour(p.rating)}"/><text x="1.52" y="-1.02" text-anchor="middle" font-size=".84" font-weight="700" fill="${p.rating >= 6.5 && p.rating < 7 ? "#17120a" : "#fff"}">${p.rating.toFixed(1)}</text>
-        <text y="2.2" text-anchor="middle" font-size=".88" font-weight="600" fill="#fff">${esc(p.name)}</text></g>`).join("");
+    const DRAW = {
+      ball: `<g clip-path="url(#cut-ball)"><path d="M0.111 -0.110L0.235 0.039L0.131 0.203L-0.057 0.155L-0.069 -0.038zM0.137 -0.212L0.024 -0.347L0.119 -0.496L0.289 -0.453L0.301 -0.277zM0.339 0.033L0.434 -0.116L0.605 -0.073L0.616 0.103L0.452 0.168zM0.170 0.301L0.341 0.345L0.352 0.521L0.188 0.586L0.075 0.450zM-0.138 0.222L-0.127 0.398L-0.290 0.463L-0.403 0.328L-0.309 0.179zM-0.158 -0.094L-0.322 -0.029L-0.435 -0.165L-0.340 -0.314L-0.169 -0.270z" fill="#12171b"/><path d="M0.107 -0.095L0.144 -0.241M0.220 0.040L0.369 0.031M0.125 0.189L0.181 0.329M-0.045 0.146L-0.161 0.242M-0.057 -0.030L-0.184 -0.110" stroke="#12171b" stroke-width=".045"/></g><circle r=".43" fill="none" stroke="#12171b" stroke-width=".085"/>`,
+      boot: `<path d="${MARK.boot}" fill="#12171b" transform="rotate(50) scale(-.044 .044) translate(-12 -12.6)"/>`,
+      star: `<path d="${MARK.star}" fill="#3f5bff" transform="scale(.042) translate(-12 -12)"/>`,
+    };
+    // stands in until there's a photo: head and shoulders, in a green bib or a plain shirt
+    const person = bib => `<g clip-path="url(#cut-face)"><path d="M-1.02 1.5C-1.02.72-.72.5-.3.4h.6c.42.1.72.32.72 1.1z" fill="${bib ? "#5d6a70" : "#46545c"}"/>${bib ? `<path d="M-.66 1.5C-.7 1-.62.7-.48.45l.2-.05c.06.24.5.24.56 0l.2.05c.14.25.22.55.18 1.05z" fill="#2fc443"/>` : `<path d="M-.28.4c.08.26.48.26.56 0" fill="none" stroke="#7c8a91" stroke-width=".07"/>`}<path d="M-.17.1h.34v.32a.17.14 0 0 1-.34 0z" fill="#8d9aa0"/><ellipse cy="-.28" rx=".43" ry=".52" fill="#9eabb0"/><path d="M-.45-.24C-.52-.72-.24-.92.02-.92c.3 0 .52.22.43.68C.4-.42.32-.52.24-.56-.02-.46-.28-.5-.36-.52c-.05.08-.07.16-.09.28z" fill="#5a676d"/></g>`;
+    const badge = (x, y, icon, n, says) => `<g transform="translate(${x} ${y})"><title>${says}</title><circle r=".62" fill="#fff"/>${DRAW[icon]}${n > 1 ? `<g transform="translate(.6 -.44)"><circle r=".36" fill="#12171b"/><text y=".19" font-size=".54" font-weight="800" fill="#fff">${n}</text></g>` : ""}</g>`;
+    return `<defs><clipPath id="cut-face"><circle r="1.25"/></clipPath><clipPath id="cut-ball"><circle r=".43"/></clipPath></defs>` + out.map(({ p, x, y }) => {
+      const pic = PHOTO[p.name.toLowerCase()], lost = !p.spot && !p.why.length, c = p.bib ? "#4be04f" : "#e6ecf4", on = who === p.id;
+      return `<g data-p="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}, ${lost ? "not followed" : p.rating.toFixed(1)}" transform="translate(${x} ${y - .45 * k}) scale(${k * .8})"><g class="body ${on ? "picked" : ""}">
+        <circle class="disc" r="1.3" fill="${pic ? "#fff" : "#dde4e6"}" stroke="${p.bib ? "#3ddc50" : "#dde4e6"}" stroke-width=".09"/>${pic ? `<image href="${pic}" x="-1.24" y="-1.24" width="2.48" height="2.48" clip-path="url(#cut-face)" preserveAspectRatio="xMidYMid slice"/>` : person(p.bib)}
+        <rect x="-.66" y=".76" width="1.32" height=".94" rx=".16" stroke="#12181b" stroke-width=".1" fill="${lost ? "#56646a" : rateColour(p.rating)}"/><text y="1.49" font-size=".74" font-weight="700" fill="#fff">${lost ? "–" : p.rating.toFixed(1)}</text>
+        ${p.goal ? badge(1.06, -.92, "ball", p.goal, `${p.goal} goal${p.goal > 1 ? "s" : ""}`) : ""}${p.assist ? badge(1.38, .34, "boot", p.assist, `${p.assist} assist${p.assist > 1 ? "s" : ""}`) : ""}${p === best && p.raw > 6 ? badge(-1.12, -.84, "star", 1, "Player of the match") : ""}
+        <text y="2.66" font-size=".84" font-weight="500" fill="#e8eeee"><tspan fill="#6f7f84">${p.number}</tspan> ${esc(p.name)}</text></g></g>`; }).join("");
   }
+  const avg = side => { const ps = d.players.filter(p => !!p.bib === side && (p.spot || p.why.length)); return ps.length ? ps.reduce((t, p) => t + p.rating, 0) / ps.length : 6; };
   const key = () => view === "shots" ? "Bigger circles were better chances. Solid ones went in."
     : view === "heat" ? `Where ${byId[who] ? name(who) : "they"} spent the game, attacking left to right.`
-    : "Rough average positions. Bibs attack left to right. Pick a player to see why they got their rating.";
+    : "Pick a player to see why they got their rating." + (d.players.some(p => !p.spot && !p.why.length) ? " Anyone with a dash wasn't named, so they weren't followed." : "");
   const cols = [["goal", "Goals"], ["assist", "Assists"], ["shots", "Shots"], ["xg", "xG"], ["pass", "Passes"], ["bad_pass", "Misplaced"], ["dribble", "Dribbles"], ["tackle", "Tackles"], ["interception", "Interceptions"], ["lost_ball", "Lost ball"], ["missed", "Big misses"], ["in_goal", "Mins in goal"], ["save", "Saves"], ["conceded", "Conceded"], ["error", "Mistakes"]];
   const sum = (side, c) => d.players.filter(p => !!p.bib === side).reduce((t, p) => t + p[c], 0);
   const compare = [["xg", "Expected goals (xG)"], ["shots", "Shots"], ["save", "Saves"], ["pass", "Passes"], ["dribble", "Dribbles"], ["tackle", "Tackles"], ["interception", "Interceptions"]].map(([c, t]) => {
@@ -117,7 +145,7 @@ function renderReport(el, d, shared, tools) {
   let kind = "goals";
   const watch = e => e.frame >= 0 && (d.youtube || (!shared && (d.has_video || d.clips.some(([a, b]) => e.frame / d.fps >= a && e.frame / d.fps <= b))));
   const moments = () => { const list = d.events.filter(inKind[kind]); return `<section class="panel key"><div class="row between"><h2>Key moments</h2><div class="seg">${KEY.map(([k, t]) => `<button data-kind="${k}" class="${k === kind ? "on" : ""}" aria-pressed="${k === kind}">${t} ${d.events.filter(inKind[k]).length}</button>`).join("")}</div></div>
-      ${list.length ? `<ul>${list.map(e => { const [t, a, more] = momentText(e, name), at = Math.max(0, Math.floor(e.frame / d.fps) - 6), side = isGoal(e) && e.type === "own_goal" ? !e.bib : e.outcome === "saved" ? !e.bib : e.bib; return `<li><span class="soft">${clock(e.frame, d.fps)}</span>${kit(side)}<span class="grow">${e.player_id ? `<b>${a}</b>` : isGoal(e) ? `<b class="bad">Who scored?</b>` : `<b>${a}</b>`} <span class="soft">${more}</span></span>${!watch(e) ? "" : d.youtube && (shared || !d.has_video) ? `<a class="btn" target="_blank" rel="noopener" href="https://youtu.be/${d.youtube}?t=${at}">Watch</a>` : `<button data-watch="${e.id}">Watch</button>`}${shared ? "" : `<button class="plain" data-fix="${e.id}">${e.player_id ? "Change" : "Pick"}</button>`}</li>`; }).join("")}</ul>` : `<p class="soft small" style="margin-top:.7rem">None in this match.</p>`}</section>`; };
+      ${list.length ? `<ul>${list.map(e => { const [t, a, more] = momentText(e, name), at = Math.max(0, Math.floor(e.frame / d.fps) - 6), side = isGoal(e) && e.type === "own_goal" ? !e.bib : e.outcome === "saved" ? !e.bib : e.bib; return `<li><span class="soft">${clock(e.frame, d.fps)}</span>${kit(side)}<span class="grow">${e.player_id ? `${isGoal(e) ? mark("ball", "Goal") : ""}<b>${a}</b>` : isGoal(e) ? `<b class="bad">Who scored?</b>` : `<b>${a}</b>`} <span class="soft">${more}</span></span>${!watch(e) ? "" : d.youtube && (shared || !d.has_video) ? `<a class="btn" target="_blank" rel="noopener" href="https://youtu.be/${d.youtube}?t=${at}">Watch</a>` : `<button data-watch="${e.id}">Watch</button>`}${shared ? "" : `<button class="plain" data-fix="${e.id}">${e.player_id ? "Change" : "Pick"}</button>`}</li>`; }).join("")}</ul>` : `<p class="soft small" style="margin-top:.7rem">None in this match.</p>`}</section>`; };
 
   function draw(focus) {
     const pad = k * 1.3;
@@ -127,7 +155,7 @@ function renderReport(el, d, shared, tools) {
         <div class="goals"><p>${goals(true)}</p><span></span><p>${goals(false)}</p></div>
         </section>${shared ? "" : `<div id="score"></div>`}
       <div class="body"><section class="panel"><div class="row between" style="margin-bottom:.9rem"><div class="seg">${[["ratings", "Ratings"], ["shots", "Shot map"], ["heat", "Heatmap"]].map(([v, t]) => `<button data-v="${v}" class="${view === v ? "on" : ""}" aria-pressed="${view === v}">${t}</button>`).join("")}</div>${shared ? "" : `<span class="row"><button id="pic">Copy picture</button><a class="btn" href="/api/matches/${d.match.id}/report.html" download>Share page</a></span>`}</div>
-        <svg class="pitch" viewBox="${-pad} ${-pad} ${L + 2 * pad} ${W + 2 * pad}" role="group" aria-label="Pitch">${pitchLines(L, W, G)}${marks()}</svg><p class="soft small" style="margin-top:.7rem">${key()}</p></section>
+        <svg class="pitch ${view === "ratings" ? "line" : ""}" viewBox="${-pad} ${-pad} ${L + 2 * pad} ${W + 2 * pad}" role="group" aria-label="Pitch">${view === "ratings" ? plainPitch(L, W, G) : pitchLines(L, W, G)}${marks()}</svg>${view === "ratings" ? `<div class="row between avgs"><span>${kit(true)}Bibs ${rate(avg(true))}</span><span>${rate(avg(false))} Non-bibs${kit(false)}</span></div>` : ""}<p class="soft small" style="margin-top:.7rem">${key()}</p></section>
         <div class="stack"><section class="panel card">${card(byId[who])}</section><section class="panel"><h2>Bibs v non-bibs</h2><div class="cmp small">${compare}</div></section></div></div>
       ${moments()}${talk}${shared ? "" : `<div id="store"></div>`}
       <section class="scroll panel"><table><thead><tr><th>Player</th><th>Rating</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>

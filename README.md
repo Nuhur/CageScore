@@ -69,11 +69,28 @@ The server is FastAPI with SQLite and the front end is plain JavaScript. `deskto
 | Version 1.0.0, 3 clips | 19% | 67% |
 | Version 1.1.0, all 10 clips | 81% | 15% |
 | Version 1.1.1, all 10 clips | 86% | 11% |
+| Version 1.7.0, all 10 clips | 87% | 10% |
 | Version 1.1.1, same clips darkened to look like night | 78% | 18% |
+| Version 1.7.0, same clips darkened | 79% | 15% |
 
 Filming in 4K makes a big difference when the ball is far away. On one clip where it was 4 pixels wide at 1080p, using the 4K original took it from 7 right out of 75 to 74.
 
-The night score comes from daytime clips made dark and grainy. It hasn't been measured on a real night game yet.
+**On a small-sided game filmed from a low corner**, 59 frames from clips kept out of the training. The frames were picked from ones where the ball was spotted at least once, so this shows how well it chooses, not how often the ball can be seen.
+
+| | Real ball was its first choice |
+|---|---|
+| Version 1.6.0 | 42% |
+| Ignoring litter | 64% |
+| Version 1.7.0, after training on it too | 93% |
+
+**On a real floodlit game filmed on a phone**, 99 frames with the ball in view from a match kept out of the training. These are single photos, so the ball's movement between frames was made up.
+
+| | Real ball was its first choice |
+|---|---|
+| Version 1.6.0 | 49% |
+| Version 1.7.0 | 86% |
+
+The darkened score comes from daytime clips made dark and grainy. Very dark pitches are still hard: on one badly lit match the ball was its first choice in about a third of frames.
 
 **Everything else** is measured on computer-made 7-a-side matches where the right answers are known (`tools/make_demo.py`, `tools/check_demo.py`).
 
@@ -109,6 +126,6 @@ For the desktop window: `cd desktop`, `npm install`, `npm start`.
 1. Change `version` in `desktop/package.json`, and add what changed to `CHANGELOG.md`.
 2. Commit and push to `main`. GitHub sees the new number, builds the installer and publishes it with those notes. Installed copies then update themselves.
 
-Licensed under AGPL-3.0, because it uses YOLO11 from Ultralytics, which is under the same licence. The Archivo font is under the SIL Open Font License.
+Licensed under AGPL-3.0, because it uses YOLO11 from Ultralytics, which is under the same licence. The Archivo font is under the SIL Open Font License. The football, boot and star icons are from [Material Design Icons](https://pictogrammers.com) by Pictogrammers, under Apache 2.0.
 
-The ball finder is trained on [TeamTrack](https://huggingface.co/datasets/trackbench/teamtrack), an open dataset of amateur team sports under the MIT licence.
+The ball finder is trained on [TeamTrack](https://huggingface.co/datasets/trackbench/teamtrack), an open dataset of amateur team sports under the MIT licence. For night games it's also trained on [box2boxcam](https://huggingface.co/datasets/Totorotibo84/box2boxcam-football-ball-detection-dataset) by Thibault Gillard and [SoccerTrack v2](https://huggingface.co/datasets/trackbench/soccertrack_v2), both under CC BY 4.0. Their pictures were cropped and altered for training.

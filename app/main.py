@@ -745,8 +745,14 @@ def report(mid):
                         "why": ratings.explain(stats[p["id"]], sum(score.values())), "heat": heat[p["id"]],
                         "spot": [spot[p["id"]][0] / n, spot[p["id"]][1] / n] if n else None})
     players.sort(key=lambda p: -p["raw"])
+    picked = clean_slots(m["slots"]) if m["slots"] else {"slots": {}, "shapes": None}
+    regulars = {r["id"]: r["name"].lower() for r in db.rows("select id, name from regulars")}
+    where = {regulars[v]: k for k, v in picked["slots"].items()}
+    for p in players:
+        k = where.get(p["name"].strip().lower())
+        p["slot"] = int(k[1]) if k and (k[0] == "b") == bool(p["bib"]) else None
     return {"match": {k: m[k] for k in ("id", "name", "played", "length", "width", "goal_width")},
-            "score": score, "players": players, "events": ev, "awards": talk.awards(players), "reel": bool(talk.reel(ev, config.FPS)), "fps": config.FPS,
+            "score": score, "players": players, "shapes": picked["shapes"], "events": ev, "awards": talk.awards(players), "reel": bool(talk.reel(ev, config.FPS)), "fps": config.FPS,
             "maybe": [e for e in s["events"] if e["type"] == "shot" and e["status"] != "rejected" and not e["counted"]],
             "found": s["found"], "final": m["final"], "youtube": m["youtube"], "has_video": s["has_video"],
             "size": sum(p.stat().st_size for p in pipeline.video_files(mid)),
