@@ -1,0 +1,30 @@
+# Using CageScore
+
+[Back to the README](../README.md)
+
+## From kick-off to ratings
+
+1. **Set up a game.** Before playing, pick the date, kick-off, location and both teams. This step can be skipped for a match that's already been played.
+2. **Add the video.** Afterwards, drop the video in. It's matched to the game by when it was filmed.
+3. **Line up the pitch.** Click four points it asks for, and drag any dot until the white lines fit. Next time it remembers the camera spot.
+4. **Name the players.** It finds a moment where everyone can be seen. Click each person and pick their name, on the video or in the bird's eye view. Then start tracking, which is the slow part. It uses the graphics card through DirectML, so AMD, NVIDIA and Intel cards all work on Windows. If it loses track of someone, it asks. It also works out who was in goal and when, which is worth checking, because goals and saves count for whoever was in goal at the time.
+5. **Match page.** Ratings and stats are there as soon as tracking finishes. It works out the score, who scored, who set it up and when. If the score's wrong, press Score wrong?, and it shows the likeliest clips to pick from. Key moments lists every goal, assist, save and big miss, and each one can be watched or changed.
+6. **Share it.** Copy picture puts the ratings in one image for the group chat, and Save highlights video cuts the goals and best chances into one clip.
+7. **Clear the space.** Delete the video and the stats and highlights stay. Or put it on YouTube and paste the link, and the key moments on the shared page open it at the right second.
+
+The Review page is optional. It has every moment it found, for anyone who wants to go through them. Adding one while watching is G (goal), S (shot), P, D or T.
+
+## Players
+
+Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Up to 69 is bronze, 70 is silver and 80 is gold. A rating can also be set by hand under Edit on the player's page. Names and photos stay on the PC.
+
+On the Teams page, drag players onto bibs or non-bibs. They line up 3-2-1 with a keeper, each in their own position where there's room. Each side can also play 2-3-1, 2-2-2, 3-1-2 or 1-3-2, by picking it or by dragging someone forward or back. Save it with a date and kick-off and the teams wait there for the video.
+
+## Filming tips
+
+- Best spot with one phone: a corner where two fences meet, about 3 m up, 2 m back from the lines. It's the only place that fits a whole 44 x 27 m pitch in one shot.
+- Use the widest lens, 0.5x on most phones, and tilt it about 25° down towards the far corner.
+- Film in 4K at 25 fps. On an iPhone that needs Show PAL Formats turned on. Turn HDR video off.
+- At night, pick the corner with a floodlight behind the camera, and lock the exposure before kick-off.
+- Don't move or zoom the camera once the game starts. A fence that shakes counts as moving.
+- Bibs need to be green. Bright ones help, and everyone should know they're being filmed.
