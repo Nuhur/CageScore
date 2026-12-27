@@ -6,7 +6,7 @@ if (desktop) document.body.classList.add("desktop");
 const ICON = {
   plus: "M12 5v14M5 12h14", home: "M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10", people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M18 14.5a7 7 0 0 1 4 6.5",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19",
-  moon: "M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10", shirt: "M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 12h16", back: "M15 5l-7 7 7 7",
+  moon: "M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10", shirt: "M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z", film: "M4 5h16v14H4zM8 5v14M16 5v14M4 12h16", back: "M15 5l-7 7 7 7", dots: "M5 12h.01M12 12h.01M19 12h.01",
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
@@ -31,6 +31,37 @@ function ask(title, text, yes, danger) {
 }
 const BUSY = ["converting", "analysing"];
 
+// Right-click a match, or press its dots, to open, rename or delete it
+const hereNow = () => +(location.hash.match(/^#\/(?:m|teams|new)\/(\d+)/)?.[1] || 0);
+async function renameMatch(m) {
+  const d = $("#ask");
+  d.innerHTML = `<h2>Rename this match</h2><form method="dialog"><label>Name<input name="name" maxlength="80" required value="${esc(m.name)}"></label><div class="row"><button type="button" data-n>Cancel</button><button class="main">Save</button></div></form>`;
+  const name = await new Promise(ok => { d.returnValue = ""; $("[data-n]", d).onclick = () => d.close(""); $("form", d).onsubmit = e => { e.preventDefault(); d.close($("input", d).value.trim()); }; d.onclose = () => ok(d.returnValue); d.showModal(); $("input", d).select(); });
+  if (!name || name === m.name) return;
+  await api("matches/" + m.id, "PATCH", { name });
+  const h = location.hash; if (h.length < 3 || hereNow() === m.id && !h.endsWith("/setup")) route(); else { rail(hereNow()); if (hereNow() === m.id && $("#nav .where")) $("#nav .where").textContent = name; }
+}
+async function deleteMatch(m) {
+  if (!await ask(`Delete ${m.name}?`, m.status === "planned" ? "Its date and teams are removed from CageScore." : "Its teams, video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) return;
+  await api("matches/" + m.id, "DELETE"); toast(`${m.name} deleted`);
+  if (hereNow() === m.id) location.hash = "#/"; else if (location.hash.length < 3) route(); else rail(hereNow());
+}
+let shut = () => {};
+const matchMenu = tryTo(async (id, x, y, from) => {
+  shut(); const m = (await api("matches")).matches.find(q => q.id === id); if (!m) return rail(hereNow());
+  const busy = BUSY.includes(m.status), box = document.createElement("div"); box.className = "menu"; box.setAttribute("role", "menu"); box.setAttribute("aria-label", m.name);
+  box.innerHTML = `<button role="menuitem" data-k="open">Open</button><button role="menuitem" data-k="name">Rename</button><button role="menuitem" data-k="gone" class="bad" ${busy ? "disabled" : ""}>Delete${busy ? `<span class="soft small">once it's finished</span>` : ""}</button>`;
+  document.body.append(box); box.style.left = Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8)) + "px"; box.style.top = Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8)) + "px";
+  const out = e => { if (!box.contains(e.target)) shut(); }, all = $$("button:not(:disabled)", box);
+  shut = () => { box.remove(); removeEventListener("pointerdown", out, true); removeEventListener("scroll", shut, true); removeEventListener("blur", shut); removeEventListener("hashchange", shut); shut = () => {}; };
+  addEventListener("pointerdown", out, true); addEventListener("scroll", shut, true); addEventListener("blur", shut); addEventListener("hashchange", shut);
+  box.onkeydown = e => { const i = all.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key]; if (to != null) { e.preventDefault(); all.at(to % all.length).focus(); } if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); shut(); from?.focus(); } };
+  box.onclick = tryTo(async e => { const k = e.target.closest("button")?.dataset.k; if (!k) return; shut(); if (k === "open") location.hash = matchLink(m); else await (k === "name" ? renameMatch : deleteMatch)(m); });
+  all[0].focus({ preventScroll: true });
+});
+addEventListener("contextmenu", e => { const a = e.target.closest?.("[data-match]"); if (!a) return; e.preventDefault(); const b = a.getBoundingClientRect(), keys = !e.clientX && !e.clientY; matchMenu(+a.dataset.match, keys ? b.left + 20 : e.clientX, keys ? b.bottom : e.clientY, a); });
+addEventListener("click", e => { const b = e.target.closest?.("[data-more]"); if (!b) return; e.preventDefault(); e.stopPropagation(); const r = b.getBoundingClientRect(); matchMenu(+b.dataset.more, r.left, r.bottom + 4, b); }, true);
+
 // ---------- the clock ----------
 const two = n => String(n).padStart(2, "0"), local = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 const koText = k => `${niceDate(k.slice(0, 10))}, ${k.slice(11, 16)}`;
@@ -54,7 +85,7 @@ async function rail(current) {
   const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p") + link("#/teams", "shirt", "Teams", at === "teams") + link("#/new", "film", "Add a video", at === "new");
   if (!$("#rail").children.length) $("#rail").innerHTML = top;
   const { matches } = await api("matches").catch(() => ({ matches: [] }));
-  $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}</a>`).join("") : "");
+  $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}" data-match="${m.id}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}<button class="dots" data-more="${m.id}" aria-label="More for ${esc(m.name)}">${icon("dots")}</button></a>`).join("") : "");
 }
 const matchLink = m => m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? "page" : "setup"}`;
 function theme(t) { document.documentElement.dataset.theme = t; try { localStorage.theme = t; } catch {} $("#theme").innerHTML = icon(t === "dark" ? "sun" : "moon"); desktop?.theme(t); }
@@ -83,19 +114,19 @@ async function home() {
     const last = d.matches.find(m => m.best), busy = d.matches.some(m => BUSY.includes(m.status)), next = nextGame(d.matches), rest = d.matches.filter(m => m !== next);
     const load = tryTo(async e => { e.currentTarget.disabled = true; await api("demo", "POST"); toast("Loading the demo match"); rail(); draw(); });
     const people = next ? await squad() : [], n = next ? Object.keys(next.slots).length : 0, over = next && Date.now() - new Date(next.kickoff) > 45e5;
-    const plan = next ? `<section class="next"><div><h1>${esc(next.name)}</h1><p class="soft">${koText(next.kickoff)}${next.place ? `<br>${esc(next.place)}` : ""}</p><strong data-until="${next.kickoff}">${until(next.kickoff)}</strong><div class="row"><a class="btn ${over ? "main" : ""}" href="#/new/${next.id}">Add the video</a><a class="btn ${over || n ? "" : "main"}" href="#/teams/${next.id}">${n ? "Change teams or time" : "Pick the teams"}</a></div></div>${smallPitch(next, people)}</section>`
+    const plan = next ? `<section class="next" data-match="${next.id}"><div><h1>${esc(next.name)}</h1><p class="soft">${koText(next.kickoff)}${next.place ? `<br>${esc(next.place)}` : ""}</p><strong data-until="${next.kickoff}">${until(next.kickoff)}</strong><div class="row"><a class="btn ${over ? "main" : ""}" href="#/new/${next.id}">Add the video</a><a class="btn ${over || n ? "" : "main"}" href="#/teams/${next.id}">${n ? "Change teams or time" : "Pick the teams"}</a></div></div>${smallPitch(next, people)}</section>`
       : `<section class="next none"><div><h1>When's the next game?</h1><p class="soft">Set the date, kick-off, place and teams now. After you've played, add the video and CageScore already knows who's in it.</p><div class="row"><a class="btn main" href="#/teams/new">Set up a game</a><a class="btn" href="#/new">Add a match you've already played</a></div></div>${smallPitch({ slots: {}, shapes: { b: "3-2-1", n: "3-2-1" } }, [])}</section>`;
-    const row = m => `<a class="fixture" href="${matchLink(m)}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
+    const row = m => `<a class="fixture" href="${matchLink(m)}" data-match="${m.id}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
         : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${m.status === "planned" ? `<span data-until="${m.kickoff}">${until(m.kickoff)}</span>` : BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Nothing counted yet" : m.status === "failed" ? esc(m.message) : m.status === "new" ? "Needs its video" : "Needs setting up"}</span>`}
         <button class="icon" data-del="${m.id}" aria-label="Delete ${esc(m.name)}">${icon("trash")}</button></a>`;
-    page.innerHTML = `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
+    page.innerHTML = `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}" data-match="${last.id}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${last.score.bibs}<span class="soft" style="font-weight:400"> : </span>${last.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
         <div class="stars">${last.top.slice(0, 4).map(p => `<span>${face(p)}${esc(p.name)} ${rate(p.rating)}</span>`).join("")}</div></a>` : ""}
       ${rest.length ? `<div class="fixtures">${rest.map(row).join("")}</div>` : ""}
       <button class="plain small" id="demo" style="margin-top:.7rem">Load the demo match</button></div>
       <section class="panel"><div class="row between"><h2>Top rated</h2>${d.season.length ? `<a href="#/players" class="small soft">Everyone</a>` : ""}</div>${d.season.length ? `<div style="margin-top:.7rem">${d.season.slice(0, 8).map((p, i) => `<a class="leader" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="soft">${i + 1}</span>${face({ name: p.name })}<span><b style="font-weight:600">${esc(p.name)}</b><br><span class="soft small">${p.games} ${p.games === 1 ? "game" : "games"}, ${p.goals} ${p.goals === 1 ? "goal" : "goals"}</span></span>${rate(p.rating)}</a>`).join("")}</div>` : `<p class="soft small" style="margin-top:.5rem">Fills up once you've counted some moments in a match.</p>`}</section></div>`;
     $("#demo").onclick = load;
-    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); if (await ask("Delete this match?", "Its teams, video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) { await api("matches/" + b.dataset.del, "DELETE"); rail(); draw(); } }));
+    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); const m = d.matches.find(q => q.id === +b.dataset.del); if (m) await deleteMatch(m); }));
     clearTimeout(timer); if (busy) timer = setTimeout(() => { rail(); draw(); }, 1500);
   });
   await draw();

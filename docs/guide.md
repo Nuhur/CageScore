@@ -10,7 +10,7 @@
 4. **Name the players.** It finds a moment where everyone can be seen. Click each person and pick their name, on the video or in the bird's eye view. Then start tracking, which is the slow part. It uses the graphics card through DirectML, so AMD, NVIDIA and Intel cards all work on Windows. If it loses track of someone, it asks. It also works out who was in goal and when, which is worth checking, because goals and saves count for whoever was in goal at the time.
 5. **Match page.** Ratings and stats are there as soon as tracking finishes. It works out the score, who scored, who set it up and when. If the score's wrong, press Score wrong?, and it shows the likeliest clips to pick from. Key moments lists every goal, assist, save and big miss, and each one can be watched or changed.
 6. **Share it.** Copy picture puts the ratings in one image for the group chat, and Save highlights video cuts the goals and best chances into one clip.
-7. **Clear the space.** Delete the video and the stats and highlights stay. Or put it on YouTube and paste the link, and the key moments on the shared page open it at the right second.
+7. **Clear the space.** Delete the video and the stats and highlights stay. To remove or rename a whole match, right-click it under Recent. Or put it on YouTube and paste the link, and the key moments on the shared page open it at the right second.
 
 The Review page is optional. It has every moment it found, for anyone who wants to go through them. Adding one while watching is G (goal), S (shot), P, D or T.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+
+- Right-click a match under Recent or on the home page to open, rename or delete it. The three dots next to it do the same
+
 ## 1.8.0
 
 - Teams of any size from 5 to 11 a side. Pick the size on the Teams page
