@@ -26,6 +26,11 @@ function pitchLines(L, W, G) {
     <path stroke-opacity=".95" stroke-width="${L / 110}" d="M0 ${W / 2 - G / 2}v${G}M${L} ${W / 2 - G / 2}v${G}"/></g>`;
 }
 
+// Formations by how many are on a side, usual one first. squad.py has the same list
+const FORMS = { 5: ["2-1-1", "1-2-1", "1-1-2"], 6: ["2-2-1", "3-1-1", "1-3-1", "2-1-2"], 7: ["3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2"], 8: ["3-3-1", "2-4-1", "4-2-1", "3-2-2", "2-3-2"], 9: ["3-3-2", "3-4-1", "4-3-1", "2-4-2", "3-2-3"], 10: ["4-4-1", "4-3-2", "3-4-2", "3-5-1", "3-3-3"], 11: ["4-4-2", "4-3-3", "4-5-1", "3-5-2", "3-4-3", "5-3-2", "5-4-1"] };
+const ACROSS = { 1: [.5], 2: [.3, .7], 3: [.18, .5, .82], 4: [.13, .377, .623, .87], 5: [.1, .3, .5, .7, .9] };      // how a line of players spreads over the width
+const sizeOf = shape => 1 + shape.split("-").reduce((t, n) => t + +n, 0);
+
 // Just the lines, thin and faint, for the line-up
 function plainPitch(L, W, G) {
   const box = L * .13, half = W * .27, small = L * .05, g = W * .14;
@@ -99,13 +104,13 @@ function renderReport(el, d, shared, tools) {
     // worked out from how far up the pitch each player stood on average.
     const out = [];
     for (const bib of [true, false]) {
-      const team = d.players.filter(p => !!p.bib === bib), rows = [1, ...(d.shapes?.[bib ? "b" : "n"] || "3-2-1").split("-").map(Number)], spots = [];
-      rows.forEach((n, r) => { for (let i = 0; i < n; i++) spots.push({ row: r, y: { 1: [.5], 2: [.3, .7], 3: [.17, .5, .83] }[n][i] }); });
+      const team = d.players.filter(p => !!p.bib === bib), picked = d.shapes?.[bib ? "b" : "n"], size = Math.min(11, Math.max(5, team.length)), shape = picked && sizeOf(picked) >= team.length && team.some(p => p.slot != null) ? picked : FORMS[size][0], rows = [1, ...shape.split("-").map(Number)], spots = [];
+      rows.forEach((n, r) => { for (let i = 0; i < n; i++) spots.push({ row: r, y: ACROSS[n][i] }); });
       const up = p => bib ? p.spot[0] : L - p.spot[0], side = p => p.spot ? bib ? p.spot[1] : W - p.spot[1] : W / 2, left = [];
-      for (const p of team) p.slot != null && spots[p.slot] && !spots[p.slot].p ? spots[p.slot].p = p : left.push(p);
+      for (const p of team) shape === picked && p.slot != null && spots[p.slot] && !spots[p.slot].p ? spots[p.slot].p = p : left.push(p);
       left.sort((a, b) => (a.spot ? up(a) : L / 4) - (b.spot ? up(b) : L / 4));
       if (left.length === team.length) { let k = 0; rows.forEach((n, r) => { const line = left.slice(k, k += n).sort((a, b) => side(a) - side(b)), at = spots.filter(q => q.row === r); line.forEach((p, i) => at[i].p = p); }); left.splice(0, k); }
-      for (const p of left) (spots.find(q => !q.p) || spots[spots.push({ row: 2, y: .06 }) - 1]).p = p;
+      left.forEach(p => (spots.find(q => !q.p) || spots[spots.push({ row: 2, y: .06 }) - 1]).p = p);
       const x = [.065, .19, .32, .44];
       for (const q of spots) if (q.p) out.push({ p: q.p, x: (bib ? x[q.row] : 1 - x[q.row]) * L, y: (bib ? q.y : 1 - q.y) * W });
     }

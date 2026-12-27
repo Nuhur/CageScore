@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- Teams of any size from 5 to 11 a side. Pick the size on the Teams page
+- Each size has its own formations, like 1-2-1 for 5 a side or 4-4-2 for 11 a side
+- Going down a size puts anyone who doesn't fit back on the list
+- The match page and home page line up teams of any size properly
+
 ## 1.7.0
 
 - Ignores litter, worn turf and lights. It looks across the whole match first, and anything that never moves can't be the ball

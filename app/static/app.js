@@ -169,13 +169,14 @@ async function player(n) {
 // ---------- teams ----------
 // Slot 0 is in goal, then the rest go from the back to the front of the formation.
 // Each spot is how far from their own goal line, and how far across, as shares of the pitch.
-const SHAPES = ["3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2"], LINES = ["DEF", "MID", "ATT"], DEEP = { GK: .055, DEF: .17, MID: .3, ATT: .42 };
-const spotsOf = shape => [[DEEP.GK, .5, "GK"], ...shape.split("-").flatMap((n, l) => ({ 1: [.5], 2: [.3, .7], 3: [.19, .5, .81] })[n].map(y => [DEEP[LINES[l]], y, LINES[l]]))];
+const LINES = ["DEF", "MID", "ATT"], DEEP = { GK: .055, DEF: .17, MID: .3, ATT: .42 };
+const spotsOf = shape => [[DEEP.GK, .5, "GK"], ...shape.split("-").flatMap((n, l) => ACROSS[n].map(y => [DEEP[LINES[l]], y, LINES[l]]))];
 const PREFER = { DEF: ["DEF", "GK", "MID", "ATT"], MID: ["MID", "ATT", "DEF", "GK"], ATT: ["ATT", "MID", "DEF", "GK"] };
-const freeSlot = (line, side, shape, pos) => { const S = spotsOf(shape); for (const want of PREFER[pos] || ["MID", "DEF", "ATT", "GK"]) for (let i = 0; i < 7; i++) if (S[i][2] === want && !line[side + i]) return side + i; return null; };
-// Lines a side up in a formation: everyone in the role they're asked for first, then the gaps
+const freeSlot = (line, side, shape, pos) => { const S = spotsOf(shape); for (const want of PREFER[pos] || ["MID", "DEF", "ATT", "GK"]) for (let i = 0; i < S.length; i++) if (S[i][2] === want && !line[side + i]) return side + i; return null; };
+// Lines a side up in a formation: everyone in the role they're asked for first, then the gaps.
+// If there are more players than places, the last ones go back to the list
 function arrange(line, side, shape, role) {
-  const ps = [0, 1, 2, 3, 4, 5, 6].map(i => line[side + i]).filter(Boolean), out = { ...line }, S = spotsOf(shape); for (let i = 0; i < 7; i++) delete out[side + i];
+  const S = spotsOf(shape), ps = Array.from({ length: 11 }, (_, i) => line[side + i]).filter(Boolean).slice(0, S.length), out = { ...line }; for (let i = 0; i < 11; i++) delete out[side + i];
   const left = ps.filter(id => { const i = S.findIndex(([, , p], i) => p === role(id) && !out[side + i]); if (i < 0) return true; out[side + i] = id; return false; });
   for (const id of left) out[freeSlot(out, side, shape, role(id))] = id;
   return out;
@@ -183,7 +184,7 @@ function arrange(line, side, shape, role) {
 // both teams as dots on a pitch, for the matches page
 function smallPitch(g, people) {
   const L = 44.4, W = L / 1.86;
-  return `<div class="field small"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg>${["b", "n"].map(side => spotsOf(g.shapes[side]).map(([x, y], i) => { const p = people.find(q => q.id === g.slots[side + i]); return `<span class="dot ${side === "b" ? "bib" : "non"} ${p ? "" : "gap"}" style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%"><i>${p ? PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name) : ""}</i>${p ? esc(p.name) : ""}</span>`; }).join("")).join("")}</div>`;
+  return `<div class="field small ${Math.max(sizeOf(g.shapes.b), sizeOf(g.shapes.n)) > 7 ? "busy" : ""}"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg>${["b", "n"].map(side => spotsOf(g.shapes[side]).map(([x, y], i) => { const p = people.find(q => q.id === g.slots[side + i]); return `<span class="dot ${side === "b" ? "bib" : "non"} ${p ? "" : "gap"}" style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%"><i>${p ? PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name) : ""}</i>${p ? esc(p.name) : ""}</span>`; }).join("")).join("")}</div>`;
 }
 // what: a match's number, "new" for a game with no date yet, or nothing for whichever game is next
 async function teams(what) {
@@ -201,20 +202,20 @@ async function teams(what) {
   if (!list.length) { page.innerHTML = `<div class="empty"><h1>Add your players first</h1><p>Once they're on the Players page you can drag them into teams here.</p><a class="btn main" href="#/players">Go to players</a></div>`; return; }
   const mini = (p, bib) => `<span class="tcard ${metal(p.card.overall)}"><i>${p.card.overall}</i>${bib ? kit(true) : ""}<span class="who">${PHOTO[p.name.toLowerCase()] ? `<img src="${PHOTO[p.name.toLowerCase()]}" alt="">` : initials(p.name)}</span><span class="nm">${esc(p.name)}</span></span>`;
   const save = tryTo(async (next, shape = {}) => { const old = [line, shapes]; line = next; shapes = { ...shapes, ...shape }; sel = null; draw(); try { await api(at, "PUT", { slots: line, shapes }); } catch (e) { [line, shapes] = old; draw(); throw e; } });
-  const role = k => spotsOf(shapes[k[0]])[+k[1]][2], posOf = id => who(id)?.position;
+  const role = k => spotsOf(shapes[k[0]])[+k.slice(1)][2], posOf = id => who(id)?.position;
   // someone already in a team, dragged to another part of their own half: what formation would that make?
   function shift(id, side, deep) {
     const from = slotOf(id); if (from?.[0] !== side) return null;
     const was = role(from), to = deep < .11 ? "GK" : deep < .235 ? "DEF" : deep < .36 ? "MID" : "ATT"; if (was === to) return null;
     if (was === "GK" || to === "GK") return { keeper: true };
     const n = shapes[side].split("-").map(Number); n[LINES.indexOf(was)]--; n[LINES.indexOf(to)]++; const shape = n.join("-");
-    return { shape, to, ok: SHAPES.includes(shape) };
+    return { shape, to, ok: FORMS[sizeOf(shape)].includes(shape) };
   }
   const slotOf = id => Object.keys(line).find(k => line[k] === id);
   // to: a slot, "b" or "n" for anywhere on that side, or "out"
   function move(id, to, deep) {
     const from = slotOf(id), next = { ...line }, s = to.length === 1 && deep != null && shift(id, to, deep);
-    if (s?.keeper) to += deep < .11 ? 0 : [1, 2, 3, 4, 5, 6].find(i => role(to + i) === (deep < .235 ? "DEF" : deep < .36 ? "MID" : "ATT"));      // the keeper swaps with someone
+    if (s?.keeper) to += deep < .11 ? 0 : spotsOf(shapes[to]).findIndex((_, i) => i && role(to + i) === (deep < .235 ? "DEF" : deep < .36 ? "MID" : "ATT"));      // the keeper swaps with someone
     else if (s?.ok) return save(arrange(line, to, s.shape, x => x === id ? s.to : role(slotOf(x))), { [to]: s.shape });
     else if (s) return toast(`${s.shape} isn't one of the formations.`);
     if (to === "out") { if (!from) return; delete next[from]; return save(next); }
@@ -225,19 +226,23 @@ async function teams(what) {
     next[to] = id; return save(next);
   }
   function draw() {
-    const L = 44.4, W = L / 1.86, n = side => Object.keys(line).filter(k => k[0] === side).length, out = list.filter(p => !slotOf(p.id));
+    const size = Math.max(sizeOf(shapes.b), sizeOf(shapes.n)), L = 44.4, W = L / 1.86, n = side => Object.keys(line).filter(k => k[0] === side).length, out = list.filter(p => !slotOf(p.id));
     const spots = ["b", "n"].map(side => spotsOf(shapes[side]).map(([x, y, t], i) => { const k = side + i, p = who(line[k]); return `<button class="spot ${p ? "" : "empty"} ${sel && p?.id === sel ? "sel" : ""}" data-slot="${k}" ${p ? `data-id="${p.id}"` : ""} style="left:${(side === "b" ? x : 1 - x) * 100}%;top:${(side === "b" ? y : 1 - y) * 100}%" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} ${t}, ${p ? esc(p.name) : "empty"}">${p ? mini(p, side === "b") : t}</button>`; }).join("")).join("");
-    const pickShape = side => `<select data-shape="${side}" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} formation">${SHAPES.map(x => `<option ${x === shapes[side] ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+    const pickShape = side => `<select data-shape="${side}" aria-label="${side === "b" ? "Bibs" : "Non-bibs"} formation">${FORMS[sizeOf(shapes[side])].map(x => `<option ${x === shapes[side] ? "selected" : ""}>${x}</option>`).join("")}</select>`;
     page.innerHTML = `<form class="panel gamebar">${games.length || game ? `<div class="tabs">${(filmed ? [game, ...games] : games).map(m => `<a href="#/teams/${m.id}" class="${m.id === game?.id ? "on" : ""}">${m.kickoff ? koText(m.kickoff) : esc(m.name)}</a>`).join("")}<a href="#/teams/new" class="${game ? "" : "on"}">New game</a></div>` : ""}
         ${filmed ? `<div class="row between"><span class="soft">Teams for ${esc(game.name)}. The video's already in.</span><a class="btn main" href="#/m/${game.id}/setup">Back to setup</a></div>` : `<div class="when"><label>Date<input type="date" data-w="date" value="${form.date}" required></label><label>Kick-off<input type="time" data-w="time" value="${form.time}" required></label><label>Location<input data-w="place" value="${esc(form.place)}" placeholder="Where are you playing?" maxlength="80" list="places"></label><label>Name<input data-w="name" value="${esc(form.name)}" placeholder="Leave blank for the day" maxlength="80"></label>
         ${game ? `<a class="btn main" href="#/new/${game.id}">Add the video</a>` : `<button class="main">Save game</button>`}</div><datalist id="places">${[...new Set(all.map(m => m.place).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join("")}</datalist>
         <p class="soft small">${game ? `<span data-until="${game.kickoff}">${until(game.kickoff)}</span>. Changes save by themselves.` : "Pick the teams below, then save. After the game, add the video here."}</p>`}</form>
-      <div class="teamhead"><h2>${kit(true)}Bibs <span class="soft">${n("b")}</span>${pickShape("b")}</h2><div class="row"><button id="tidy" ${n("b") + n("n") ? "" : "disabled"}>Auto arrange</button><button class="plain" id="wipe" ${n("b") + n("n") ? "" : "disabled"}>Clear</button></div><h2>${pickShape("n")}Non-bibs <span class="soft">${n("n")}</span>${kit(false)}</h2></div>
-      <div class="pickers"><div class="field"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg><div class="half" data-side="b"></div><div class="half" data-side="n"></div>${spots}<div class="says" role="status"></div></div>
+      <div class="teamhead"><h2>${kit(true)}Bibs <span class="soft">${n("b")}</span>${pickShape("b")}</h2><div class="row"><select id="size" aria-label="How many on each side">${Object.keys(FORMS).map(k => `<option value="${k}" ${+k === size ? "selected" : ""}>${k} a side</option>`).join("")}</select><button id="tidy" ${n("b") + n("n") ? "" : "disabled"}>Auto arrange</button><button class="plain" id="wipe" ${n("b") + n("n") ? "" : "disabled"}>Clear</button></div><h2>${pickShape("n")}Non-bibs <span class="soft">${n("n")}</span>${kit(false)}</h2></div>
+      <div class="pickers"><div class="field ${size > 9 ? "packed" : size > 7 ? "busy" : ""}"><svg viewBox="0 0 ${L} ${W}" preserveAspectRatio="none" aria-hidden="true">${pitchLines(L, W, 3.7)}</svg><div class="half" data-side="b"></div><div class="half" data-side="n"></div>${spots}<div class="says" role="status"></div></div>
       <section class="panel pool" data-side="out"><p class="soft small">Drag someone onto a team and they go to their position. Drop them on another player to swap. Drag someone forward or back to change the formation. Drag them back here to take them out.</p>${POS.map(([k, t]) => { const ps = out.filter(p => (p.position || null) === k); return ps.length ? `<h3>${t}</h3><div class="names">${ps.map(p => `<button data-id="${p.id}" class="${p.id === sel ? "sel" : ""}"><b>${p.card.overall}</b>${esc(p.name)}</button>`).join("")}</div>` : ""; }).join("")}</section></div>`;
     $$("[data-w]").forEach(x => { x.oninput = () => form[x.dataset.w] = x.value; if (game) x.onchange = tryTo(async () => { if (!form.date || !form.time) return; const s = await api("matches/" + game.id, "PATCH", { kickoff: `${form.date}T${form.time}`, place: form.place.trim(), ...(x.dataset.w === "name" && form.name.trim() ? { name: form.name.trim() } : {}) }); Object.assign(game, { kickoff: s.match.kickoff, name: s.match.name, place: s.match.place }); form.name = game.name; if (!$(".gamebar", page)) return rail(); nav(null, null, game.name); rail(game.id); $("[data-w=name]", page).value = form.name; $("[data-until]", page).dataset.until = game.kickoff; $(".gamebar .on", page).textContent = koText(game.kickoff); tickClock(); }); });
     $(".gamebar").onsubmit = tryTo(async e => { e.preventDefault(); if (game) return; const { id } = await api("games", "POST", { kickoff: `${form.date}T${form.time}`, place: form.place, name: form.name }); location.hash = "#/teams/" + id; toast("Game saved. Add the video here once you've played."); });
     $("#tidy").onclick = () => save(arrange(arrange(line, "b", shapes.b, posOf), "n", shapes.n, posOf));
+    $("#size").onchange = tryTo(async e => {
+      const shape = FORMS[e.target.value][0], next = arrange(arrange(line, "b", shape, posOf), "n", shape, posOf), off = Object.keys(line).length - Object.keys(next).length;
+      await save(next, { b: shape, n: shape }); if (off) toast(`${off} ${off === 1 ? "player" : "players"} went back to the list.`);
+    });
     $$("[data-shape]").forEach(x => x.onchange = () => save(arrange(line, x.dataset.shape, x.value, posOf), { [x.dataset.shape]: x.value }));
     $("#wipe").onclick = tryTo(async () => { if (await ask("Clear both teams?", "Everyone goes back to the list.", "Clear", true)) save({}); });
   }

@@ -27,8 +27,19 @@ def read_list(text):
 
 
 # slot 0 is in goal, then the rest go from the back to the front of the formation
-SLOTS = [f"{side}{i}" for side in "bn" for i in range(7)]         # b for bibs, n for non-bibs
-SHAPES = ("3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2")
+SLOTS = [f"{side}{i}" for side in "bn" for i in range(11)]        # b for bibs, n for non-bibs
+# by how many are on a side, usual one first. report.js has the same list
+FORMATIONS = {
+    5: ("2-1-1", "1-2-1", "1-1-2"),
+    6: ("2-2-1", "3-1-1", "1-3-1", "2-1-2"),
+    7: ("3-2-1", "2-3-1", "2-2-2", "3-1-2", "1-3-2"),
+    8: ("3-3-1", "2-4-1", "4-2-1", "3-2-2", "2-3-2"),
+    9: ("3-3-2", "3-4-1", "4-3-1", "2-4-2", "3-2-3"),
+    10: ("4-4-1", "4-3-2", "3-4-2", "3-5-1", "3-3-3"),
+    11: ("4-4-2", "4-3-3", "4-5-1", "3-5-2", "3-4-3", "5-3-2", "5-4-1"),
+}
+USUAL = FORMATIONS[7][0]
+SHAPES = [s for sizes in FORMATIONS.values() for s in sizes]
 START = 60
 
 

@@ -148,6 +148,7 @@ dialog label+label{margin-top:.8rem} dialog form .row{margin-top:1.3rem}
 .field{container-type:inline-size;position:relative;aspect-ratio:1.86;border-radius:16px;overflow:hidden;background:var(--pitch);user-select:none;touch-action:none} .field>svg{position:absolute;inset:0;width:100%;height:100%}
 .field .half{position:absolute;top:0;bottom:0;width:50%} .field .half+.half{left:50%} .half.over{background:#ffffff14}
 .spot{position:absolute;transform:translate(-50%,-50%);width:clamp(60px,9.4cqw,124px);aspect-ratio:.86;min-height:0;padding:0;border-radius:10px;background:none;font-size:clamp(.62rem,1.15cqw,.86rem)} .spot:hover{background:none}
+.busy .spot{width:clamp(50px,8cqw,104px);font-size:clamp(.55rem,1cqw,.75rem)} .packed .spot{width:clamp(44px,7.2cqw,92px);font-size:clamp(.5rem,.9cqw,.68rem)} .small.busy .dot{font-size:clamp(.5rem,1.35cqw,.75rem)}
 .spot.empty{border:2px dashed #ffffff4d;color:#ffffffa6;font-weight:600} .spot.over,.spot.empty.over{outline:3px solid #fff;outline-offset:2px}
 .tcard{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:.25em;width:100%;height:100%;padding:.5em .3em .55em;color:#1a0c03;font-weight:700;line-height:1.1;cursor:grab;background:linear-gradient(155deg,var(--hi) 0,var(--a) 46%,var(--b) 46.3%,var(--lo) 100%);clip-path:polygon(0 0,86% 0,100% 9%,100% 100%,14% 100%,0 91%)}
 .tcard.bronze{--hi:#e0ab7a;--a:#c98a55;--b:#b97a45;--lo:#a56836} .tcard.silver{--hi:#f1f4f6;--a:#cfd6db;--b:#a3adb5;--lo:#838e97} .tcard.gold{--hi:#ffe9a3;--a:#f0c64d;--b:#cf9a22;--lo:#a87611}

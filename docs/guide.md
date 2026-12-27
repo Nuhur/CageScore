@@ -18,7 +18,7 @@ The Review page is optional. It has every moment it found, for anyone who wants 
 
 Paste everyone in on the Players page, one name a line, with Attackers, Midfielders or Defenders above each group. Each player gets a card with one rating. Everyone starts on 60 and goes up or down with how they play. The first few games count for less, so one good night doesn't make anyone a 95. Up to 69 is bronze, 70 is silver and 80 is gold. A rating can also be set by hand under Edit on the player's page. Names and photos stay on the PC.
 
-On the Teams page, drag players onto bibs or non-bibs. They line up 3-2-1 with a keeper, each in their own position where there's room. Each side can also play 2-3-1, 2-2-2, 3-1-2 or 1-3-2, by picking it or by dragging someone forward or back. Save it with a date and kick-off and the teams wait there for the video.
+On the Teams page, drag players onto bibs or non-bibs. Pick how many are on each side first, from 5 to 11. They line up with a keeper, each in their own position where there's room. Every size has a few formations, and each side can change theirs by picking one or by dragging someone forward or back. If the teams are uneven, leave a spot empty. Save it with a date and kick-off and the teams wait there for the video.
 
 ## Filming tips
 

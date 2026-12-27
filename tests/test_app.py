@@ -81,3 +81,27 @@ def test_what_counts_without_checking():
     assert counts(e) and counts({**e, "outcome": "saved", "player2_id": 4})
     assert not counts({**e, "outcome": "off"}) and not counts({**e, "type": "interception", "player_id": 3})
     assert counts({**e, "type": "interception", "player_id": 3, "status": "confirmed"}) and not counts({**e, "status": "rejected"})
+
+
+def test_teams_of_any_size(client):
+    import json
+    import re
+    from pathlib import Path
+    from app import squad
+    js = (Path(__file__).parent.parent / "app/static/report.js").read_text()
+    same = json.loads(re.sub(r"(\d+):", r'"\1":', re.search(r"const FORMS = (\{.*?\});", js)[1]))
+    assert {int(k): tuple(v) for k, v in same.items()} == squad.FORMATIONS
+    assert all(sum(map(int, s.split("-"))) == n - 1 for n, shapes in squad.FORMATIONS.items() for s in shapes)
+    ids = add_squad(client, 22)
+    slots = {f"{s}{i}": ids[i + 11 * (s == "n")] for s in "bn" for i in range(11)}
+    assert client.put("/api/lineup", json={"slots": slots}).status_code == 400          # still 7 a side
+    assert client.put("/api/lineup", json={"slots": slots, "shapes": {"b": "4-4-2", "n": "4-3-3"}}).status_code == 200
+    mid = client.post("/api/games", json={"kickoff": "2026-12-27T20:00"}).json()["id"]
+    m = client.get("/api/matches").json()["matches"][0]
+    assert m["slots"] == slots and m["shapes"] == {"b": "4-4-2", "n": "4-3-3"}
+    players = client.get(f"/api/matches/{mid}").json()["players"]
+    assert len(players) == 22 and sum(p["bib"] for p in players) == 11 and len({p["number"] for p in players}) == 22
+    assert next(p for p in players if p["number"] == 3)["name"] == "Player C"
+    five = {k: v for k, v in slots.items() if int(k[1:]) < 5}
+    assert client.put(f"/api/lineup?game={mid}", json={"slots": five, "shapes": {"b": "2-1-1", "n": "1-2-1"}}).status_code == 200
+    assert len(client.get(f"/api/matches/{mid}").json()["players"]) == 10

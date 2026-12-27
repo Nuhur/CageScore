@@ -647,7 +647,7 @@ def clean_slots(text):
     """A match keeps its own teams. Anyone deleted from the squad since then drops out."""
     d, here = json.loads(text) if text else {}, {r["id"] for r in db.rows("select id from regulars")}
     return {"slots": {k: v for k, v in d.get("slots", {}).items() if v in here},
-            "shapes": {"b": squad.SHAPES[0], "n": squad.SHAPES[0], **d.get("shapes", {})}}
+            "shapes": {"b": squad.USUAL, "n": squad.USUAL, **d.get("shapes", {})}}
 
 
 @app.get("/api/lineup")
@@ -656,7 +656,7 @@ def get_lineup(game: int | None = None):
     if game is not None:
         return clean_slots(match(game)["slots"])
     return {"slots": {r["slot"]: r["player"] for r in db.rows("select slot, player from lineup")},
-            "shapes": {"b": squad.SHAPES[0], "n": squad.SHAPES[0], **{r["side"]: r["shape"] for r in db.rows("select * from shapes")}}}
+            "shapes": {"b": squad.USUAL, "n": squad.USUAL, **{r["side"]: r["shape"] for r in db.rows("select * from shapes")}}}
 
 
 @app.put("/api/lineup")
@@ -667,6 +667,9 @@ def set_lineup(b: dict = Body(...), game: int | None = None):
         raise HTTPException(400, "Someone's in two places. Try that again.")
     if any(k not in ("b", "n") or v not in squad.SHAPES for k, v in shapes.items()):
         raise HTTPException(400, "Pick one of the formations.")
+    shapes = {**get_lineup(game)["shapes"], **shapes}
+    if any(int(k[1:]) > sum(map(int, shapes[k[0]].split("-"))) for k in slots):
+        raise HTTPException(400, "There are more players than places in that formation.")
     if game is not None:
         if match(game)["status"] in ("analysing", "ready"):
             raise HTTPException(409, "This match has been tracked. Change its players on the Review page.")
@@ -683,7 +686,7 @@ def set_lineup(b: dict = Body(...), game: int | None = None):
 
 def follow(mid, slots, squad_names):
     """Keep the match's players the same as its teams. Anyone typed in by hand stays."""
-    want = {squad_names[v].lower(): (squad_names[v], int(k[0] == "b"), i + 1) for i, (k, v) in enumerate(sorted(slots.items()))}
+    want = {squad_names[v].lower(): (squad_names[v], int(k[0] == "b"), i + 1) for i, (k, v) in enumerate(sorted(slots.items(), key=lambda s: (s[0][0], int(s[0][1:]))))}
     regulars = {n.lower() for n in squad_names.values()}
     for p in db.rows("select * from players where match_id=?", mid):
         new = want.pop(p["name"].strip().lower(), None)
@@ -750,7 +753,7 @@ def report(mid):
     where = {regulars[v]: k for k, v in picked["slots"].items()}
     for p in players:
         k = where.get(p["name"].strip().lower())
-        p["slot"] = int(k[1]) if k and (k[0] == "b") == bool(p["bib"]) else None
+        p["slot"] = int(k[1:]) if k and (k[0] == "b") == bool(p["bib"]) else None
     return {"match": {k: m[k] for k in ("id", "name", "played", "length", "width", "goal_width")},
             "score": score, "players": players, "shapes": picked["shapes"], "events": ev, "awards": talk.awards(players), "reel": bool(talk.reel(ev, config.FPS)), "fps": config.FPS,
             "maybe": [e for e in s["events"] if e["type"] == "shot" and e["status"] != "rejected" and not e["counted"]],

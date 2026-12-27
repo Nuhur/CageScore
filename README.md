@@ -19,7 +19,7 @@
 
 CageScore is a Windows app that turns a recording of a casual football game into the kind of match page professional games get. It follows the players and the ball, then works out the score, who scored, who set it up, and a rating for everyone.
 
-It isn't tied to one team size: there are 5, 7 and 11-a-side pitches to pick from, and any number of players can be named and tracked. The team builder goes up to 7 a side for now, and 7-a-side is what it's been tested on most.
+It works for any size from 5 to 11 a side, with formations for each. 7-a-side is what it's been tested on most.
 
 Everything runs on the PC, using the graphics card. Videos are never uploaded anywhere.
 
@@ -30,7 +30,7 @@ Everything runs on the PC, using the graphics card. Videos are never uploaded an
 - **Key moments**: goals, assists, saves and big misses, each one ready to watch
 - **Shot map, heatmaps and xG** for each match
 - **Player cards** that go from bronze to gold with form across the season
-- **Team builder** with drag and drop, formations and a kick-off countdown
+- **Team builder** for 5 to 11 a side, with drag and drop, formations and a kick-off countdown
 - **Sharing**: a ratings picture for the group chat, a highlights video and a match page
 
 ## Screenshots
