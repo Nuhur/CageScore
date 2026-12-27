@@ -1,6 +1,7 @@
 """Video in, dots and suggestions out. Jobs run one at a time in the background."""
 import json
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -16,6 +17,48 @@ from .tracker import BallTracker, Tracker
 
 jobs = queue.Queue()
 _cache = {}
+_stopping = set()          # matches you've asked to stop
+
+
+class Stopped(Exception):
+    pass
+
+
+def check(mid):
+    if mid in _stopping:
+        raise Stopped
+
+
+def stop(mid, wait=0):
+    """Ask the worker to drop this match, and give it a moment to do so. True once it has."""
+    busy = lambda: (db.one("select status from matches where id=?", mid) or {}).get("status") in ("converting", "analysing")
+    if not busy():
+        return True
+    _stopping.add(mid)
+    end = time.time() + wait
+    while busy() and time.time() < end:
+        time.sleep(.1)
+    return not busy()
+
+
+def next_id():
+    """A number no match has had, going by the files too, so a new match can never
+    pick up what a deleted one left behind."""
+    home = config.DATA / "matches"
+    used = [int(p.name) for p in home.iterdir() if p.name.isdigit()] if home.exists() else []
+    return max([db.one("select max(id) n from matches")["n"] or 0, *used]) + 1
+
+
+def clear(mid):
+    """Windows won't delete a video that's still open, so try a few times. Anything
+    left goes next time the app opens."""
+    p = config.DATA / "matches" / str(mid)
+    for _ in range(6):
+        shutil.rmtree(p, ignore_errors=True)
+        if not p.exists():
+            return True
+        time.sleep(.25)
+    return False
 
 
 def folder(mid):
@@ -49,7 +92,7 @@ def still(mid, n):
     return frame_at(mid, n)
 
 
-def convert(mid):
+def convert(mid, then="setup"):
     """Phones record odd frame rates and formats browsers can't play. Fix both."""
     import imageio_ffmpeg
     src, out = folder(mid) / "upload", video(mid)
@@ -69,6 +112,12 @@ def convert(mid):
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     for line in p.stdout:
+        if mid in _stopping:
+            p.kill()
+            p.wait()
+            log.close()
+            out.unlink(missing_ok=True)
+            raise Stopped
         if line.startswith("out_time_us=") and line.split("=")[1].strip().isdigit():
             db.update("matches", mid, progress=min(1, int(line.split("=")[1]) / 1e6 / seconds))
     log.close()
@@ -80,7 +129,7 @@ def convert(mid):
         src.unlink()
     cap = cv2.VideoCapture(str(out))
     db.update("matches", mid, frames=int(cap.get(7)), w=int(cap.get(3)), h=int(cap.get(4)),
-              status="setup", progress=0, message="")
+              status=then, progress=0, message="")
     cap.release()
 
 
@@ -226,6 +275,9 @@ def analyse(mid):
         det.ball_finder.learn_litter(all_over(sharp if sharp.exists() else video(mid), end / config.FPS, start / config.FPS), det.far)
     t0 = time.time()
     for f, full, before, after in looks(cap, start, end, det.ball_finder):
+        if mid in _stopping:
+            cap.release()
+            raise Stopped
         t = f / config.FPS
         img = full if full.shape[1] == m["w"] else cv2.resize(full, (m["w"], m["h"]), interpolation=cv2.INTER_AREA)
         people, balls = det(img, f, before, after, full)
@@ -324,7 +376,7 @@ def find_events(mid):
 def load_demo(mid):
     """The fake match knows who everyone is, so it does the setup clicks itself."""
     t = json.loads((config.ROOT / "demo" / "truth.json").read_text())
-    convert(mid)
+    convert(mid, "analysing")
     n = len(t["names"])
     ids = [db.insert("players", match_id=mid, name=name, number=i + 1, bib=int(i < n // 2))
            for i, name in enumerate(t["names"])]
@@ -360,16 +412,32 @@ def worker():
     while True:
         job, mid = jobs.get()
         try:
+            if not db.one("select id from matches where id=?", mid):
+                continue
+            check(mid)
             {"convert": convert, "analyse": analyse, "demo": load_demo}[job](mid)
+        except Stopped:
+            halt(mid, "You stopped this one.")
         except Exception as e:
             traceback.print_exc()
-            m = db.one("select frames from matches where id=?", mid)
-            if m:
-                db.update("matches", mid, status="setup" if m["frames"] else "failed", progress=0,
-                          message=f"Stopped: {e}")
+            halt(mid, f"Stopped: {e}")
+        finally:
+            _stopping.discard(mid)
+
+
+def halt(mid, why):
+    """Back to where it was before the job: a match that already had ratings keeps them."""
+    m = db.one("select frames from matches where id=?", mid)
+    if m:
+        done = m["frames"] and (config.DATA / "matches" / str(mid) / "tracks.json").exists()
+        db.update("matches", mid, status="ready" if done else "setup" if m["frames"] else "failed", progress=0, message=why)
 
 
 def start_worker():
-    db.run("update matches set status=case when frames is null then 'failed' else 'setup' end, progress=0, "
-           "message='Stopped because the app was closed. Start it again.' where status in ('converting','analysing')")
+    for m in db.rows("select id from matches where status in ('converting','analysing')"):
+        halt(m["id"], "Stopped because the app was closed. Start it again.")
+    have, home = {str(m["id"]) for m in db.rows("select id from matches")}, config.DATA / "matches"
+    for p in home.iterdir() if home.exists() else []:      # left behind by a match that was deleted while its video was open
+        if p.name.isdigit() and p.name not in have:
+            shutil.rmtree(p, ignore_errors=True)
     threading.Thread(target=worker, daemon=True).start()

@@ -149,10 +149,13 @@ def version():
     return {"name": NAME, "version": VERSION}
 
 
+_copying = set()          # videos on their way in
+
+
 @app.get("/api/busy")
 def busy():
     """The window asks this before closing, so a long job isn't lost by accident."""
-    return {"busy": bool(db.rows("select id from matches where status in ('converting','analysing')"))}
+    return {"busy": bool(_copying or db.rows("select id from matches where status in ('converting','analysing')"))}
 
 
 # ---------- matches ----------
@@ -219,7 +222,7 @@ def plan_game(b: dict = Body(...)):
     """A game you haven't played yet. Its teams wait here until the video turns up."""
     k = when(b.get("kickoff"))
     size = db.one("select view, length, width, goal_width, place from matches where detector!='demo' order by id desc limit 1") or OURS
-    mid = db.insert("matches", **{**size, "place": (b.get("place") or "").strip()[:80] or None}, name=(b.get("name") or "").strip()[:80] or f"{datetime.fromisoformat(k):%A}'s game", played=k[:10], kickoff=k, status="planned")
+    mid = db.insert("matches", id=pipeline.next_id(), **{**size, "place": (b.get("place") or "").strip()[:80] or None}, name=(b.get("name") or "").strip()[:80] or f"{datetime.fromisoformat(k):%A}'s game", played=k[:10], kickoff=k, status="planned")
     draft = get_lineup()
     if b.get("teams", True) and draft["slots"]:
         set_lineup(draft, mid)
@@ -230,7 +233,7 @@ def plan_game(b: dict = Body(...)):
 @app.post("/api/matches")
 def new_match(b: dict = Body(...)):
     L, W, G = sizes(b)
-    return {"id": db.insert("matches", name=(b.get("name") or "Match").strip()[:80],
+    return {"id": db.insert("matches", id=pipeline.next_id(), name=(b.get("name") or "Match").strip()[:80],
                             played=b.get("played") or str(date.today()), length=L, width=W, goal_width=G,
                             view=b["view"] if b.get("view") in ("side", "corner") else "end")}
 
@@ -239,10 +242,24 @@ def new_match(b: dict = Body(...)):
 async def upload(mid: int, request: Request):
     if match(mid)["status"] not in ("new", "failed", "planned"):
         raise HTTPException(409, "This match already has a video.")
-    path = pipeline.folder(mid) / "upload"
-    with open(path, "wb") as f:
-        async for chunk in request.stream():
-            f.write(chunk)
+    if mid in _copying:
+        raise HTTPException(409, "This video's already being copied.")
+    path, whole = pipeline.folder(mid) / "upload", False
+    _copying.add(mid)
+    try:
+        with open(path, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        whole = path.stat().st_size > 0
+    finally:                    # stopped half way, so don't leave gigabytes behind
+        _copying.discard(mid)
+        if not whole:
+            path.unlink(missing_ok=True)
+    if not whole:
+        raise HTTPException(400, "That file's empty.")
+    if not db.one("select id from matches where id=?", mid):
+        pipeline.clear(mid)
+        raise HTTPException(404, "That match was deleted.")
     db.update("matches", mid, status="converting", progress=0, message="Getting the video ready")
     pipeline.jobs.put(("convert", mid))
     return {"ok": True}
@@ -262,12 +279,19 @@ def get_state(mid: int):
 
 @app.delete("/api/matches/{mid}")
 def delete_match(mid: int):
-    if match(mid)["status"] in ("converting", "analysing"):
-        raise HTTPException(409, "Wait for this match to finish processing before deleting it.")
+    match(mid)
+    if not pipeline.stop(mid, 12):
+        raise HTTPException(409, "It's still stopping. Try again in a few seconds.")
     db.run("delete from matches where id=?", mid)
     pipeline._cache.pop(mid, None)
-    shutil.rmtree(pipeline.folder(mid), ignore_errors=True)
+    pipeline.clear(mid)
     return {"ok": True}
+
+
+@app.post("/api/matches/{mid}/stop")
+def stop_match(mid: int):
+    match(mid)
+    return {"stopped": pipeline.stop(mid, 12)}
 
 
 def youtube_id(link):
@@ -292,6 +316,10 @@ def edit_match(mid: int, b: dict = Body(...)):
             raise HTTPException(400, "Type both scores as whole numbers.")
     if b.get("youtube"):
         b["youtube"] = youtube_id(b["youtube"])
+    if "name" in b:
+        b["name"] = str(b["name"] or "").strip()[:80]
+        if not b["name"]:
+            raise HTTPException(400, "Type a name first.")
     if {"final"} & b.keys():
         b["summary"] = None
     if b.get("kickoff"):
@@ -395,7 +423,7 @@ def demo():
     if not (src / "detections.npz").exists():
         raise HTTPException(404, "The demo files are missing.")
     t = json.loads((src / "truth.json").read_text())
-    mid = db.insert("matches", name="Demo match", played=str(date.today()), length=t["length"], width=t["width"],
+    mid = db.insert("matches", id=pipeline.next_id(), name="Demo match", played=str(date.today()), length=t["length"], width=t["width"],
                     goal_width=t["goal_width"], view=t["view"], corners=t["marks"], detector="demo", status="converting",
                     message="Getting the video ready")
     for f, to in (("demo.mp4", "upload"), ("detections.npz", "detections.npz")):

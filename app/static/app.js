@@ -10,13 +10,28 @@ const ICON = {
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
-async function api(path, method = "GET", body) {
+// Each screen you open gets a number. A reply that was meant for a screen you've already left is dropped, so it can't draw over the new one
+let turn = 0;
+async function api(path, method = "GET", body, always) {
+  const at = turn;
   const r = await fetch("/api/" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const d = await r.json().catch(() => ({}));
+  if (at !== turn && !always) return new Promise(() => {});
   if (!r.ok) throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : "Something went wrong. Try that again."), { odd: d.odd });
   return d;
 }
-function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 4000); }
+function toast(t) {      // shown again each time, so it lands on top of any box that is open
+  const e = $("#toast"); try { e.hidePopover(); e.showPopover(); } catch {} e.textContent = t; requestAnimationFrame(() => e.classList.add("show")); clearTimeout(toast.t);
+  toast.t = setTimeout(() => { e.classList.remove("show"); toast.t = setTimeout(() => { try { e.hidePopover(); } catch {} }, 250); }, 4000);
+}
+// Swaps in new HTML only if it changed, and never while the mouse is down on it, which would lose the click
+let pressed = false; addEventListener("pointerdown", () => pressed = true, true); for (const k of ["pointerup", "pointercancel", "blur"]) addEventListener(k, () => setTimeout(() => pressed = false), true);
+async function put(el, html, still = () => true) {
+  while (pressed) await new Promise(r => setTimeout(r, 60));
+  if (!still()) return false; if (el.was === html && el.firstChild) return false;
+  const f = el.contains(document.activeElement) && document.activeElement.getAttribute("href"); el.innerHTML = html; el.was = html;
+  if (f) $$("a", el).find(a => a.getAttribute("href") === f)?.focus({ preventScroll: true }); return true;
+}
 async function squad(path = "", method, body) {      // every reply is the whole squad, so photos stay up to date
   const d = await api("squad" + path, method, body);
   for (const k in PHOTO) delete PHOTO[k];
@@ -30,6 +45,20 @@ function ask(title, text, yes, danger) {
   return new Promise(ok => { d.returnValue = ""; $("[data-n]", d).onclick = () => d.close(""); $("[data-y]", d).onclick = () => d.close("y"); d.onclose = () => ok(d.returnValue === "y"); d.showModal(); });
 }
 const BUSY = ["converting", "analysing"];
+{ const d = $("#ask"); let out = false; const past = e => { const b = d.getBoundingClientRect(); return e.target === d && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom); };
+  d.addEventListener("pointerdown", e => out = past(e)); d.addEventListener("click", e => { if (out && past(e)) d.close(""); }); }      // clicking outside a box closes it
+
+// The video being copied in. It carries on while you look at other pages
+let copying = null, known = [];
+function copyIn(id, name, file) {
+  const x = new XMLHttpRequest(), c = copying = { id, name, x, part: 0 };
+  const show = () => { $$(`[data-copy="${id}"]`).forEach(e => e.textContent = Math.floor(c.part * 100) + "%"); if ($("#copybar")) $("#copybar").style.width = c.part * 100 + "%"; };
+  const over = why => { copying = null; if (why) toast(why); if (hereNow() === id) route(); else rail(hereNow()); };
+  x.upload.onprogress = p => { c.part = p.loaded / p.total; show(); };
+  x.onload = () => { if (x.status < 300) return over(hereNow() === id ? "" : `${name} is in. It's getting the video ready.`); let why = ""; try { why = JSON.parse(x.responseText).detail; } catch {} over(typeof why === "string" && why || "The video couldn't be saved. Check you have enough disk space."); };
+  x.onerror = () => over("The copy stopped. Try again."); x.onabort = () => over("");
+  x.open("PUT", `/api/matches/${id}/video`); x.send(file);
+}
 
 // Right-click a match, or press its dots, to open, rename or delete it
 const hereNow = () => +(location.hash.match(/^#\/(?:m|teams|new)\/(\d+)/)?.[1] || 0);
@@ -38,27 +67,35 @@ async function renameMatch(m) {
   d.innerHTML = `<h2>Rename this match</h2><form method="dialog"><label>Name<input name="name" maxlength="80" required value="${esc(m.name)}"></label><div class="row"><button type="button" data-n>Cancel</button><button class="main">Save</button></div></form>`;
   const name = await new Promise(ok => { d.returnValue = ""; $("[data-n]", d).onclick = () => d.close(""); $("form", d).onsubmit = e => { e.preventDefault(); d.close($("input", d).value.trim()); }; d.onclose = () => ok(d.returnValue); d.showModal(); $("input", d).select(); });
   if (!name || name === m.name) return;
-  await api("matches/" + m.id, "PATCH", { name });
+  await api("matches/" + m.id, "PATCH", { name }, true);
   const h = location.hash; if (h.length < 3 || hereNow() === m.id && !h.endsWith("/setup")) route(); else { rail(hereNow()); if (hereNow() === m.id && $("#nav .where")) $("#nav .where").textContent = name; }
 }
+async function stopMatch(m) {
+  if (!await ask(`Stop ${m.name}?`, copying?.id === m.id ? "The video hasn't finished copying in, so you'd have to add it again." : m.status === "converting" ? "You'd have to add its video again." : "It has to start the tracking again from the beginning. The video and names stay.", "Stop", true)) return;
+  if (copying?.id === m.id) return copying.x.abort();
+  toast("Stopping"); const { stopped } = await api(`matches/${m.id}/stop`, "POST", undefined, true); toast(stopped ? "Stopped" : "It's still stopping. Give it a few seconds.");
+  if (hereNow() === m.id || location.hash.length < 3) route(); else rail(hereNow());
+}
 async function deleteMatch(m) {
-  if (!await ask(`Delete ${m.name}?`, m.status === "planned" ? "Its date and teams are removed from CageScore." : "Its teams, video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) return;
-  await api("matches/" + m.id, "DELETE"); toast(`${m.name} deleted`);
-  if (hereNow() === m.id) location.hash = "#/"; else if (location.hash.length < 3) route(); else rail(hereNow());
+  if (!await ask(`Delete ${m.name}?`, m.status === "planned" ? "Its date and teams are removed from CageScore." : BUSY.includes(m.status) ? "It's still being worked on. This stops it, then removes its teams, video and ratings from CageScore. Your original video file isn't touched." : "Its teams, video and ratings are removed from CageScore. Your original video file isn't touched.", "Delete", true)) return;
+  if (copying?.id === m.id) copying.x.abort();
+  if (hereNow() === m.id) { location.hash = "#/"; await new Promise(r => setTimeout(r, 60)); }      // lets go of the video first
+  toast(`Deleting ${m.name}`); await api("matches/" + m.id, "DELETE", undefined, true); toast(`${m.name} deleted`);
+  if (location.hash.length < 3) route(); else rail(hereNow());
 }
 let shut = () => {};
-const matchMenu = tryTo(async (id, x, y, from) => {
-  shut(); const m = (await api("matches")).matches.find(q => q.id === id); if (!m) return rail(hereNow());
-  const busy = BUSY.includes(m.status), box = document.createElement("div"); box.className = "menu"; box.setAttribute("role", "menu"); box.setAttribute("aria-label", m.name);
-  box.innerHTML = `<button role="menuitem" data-k="open">Open</button><button role="menuitem" data-k="name">Rename</button><button role="menuitem" data-k="gone" class="bad" ${busy ? "disabled" : ""}>Delete${busy ? `<span class="soft small">once it's finished</span>` : ""}</button>`;
+const matchMenu = (id, x, y, from) => {
+  shut(); const m = known.find(q => q.id === id); if (!m) return rail(hereNow());
+  const busy = BUSY.includes(m.status) || copying?.id === id, box = document.createElement("div"); box.className = "menu"; box.setAttribute("role", "menu"); box.setAttribute("aria-label", m.name);
+  box.innerHTML = `<button role="menuitem" data-k="open">Open</button><button role="menuitem" data-k="name">Rename</button>${busy ? `<button role="menuitem" data-k="stop">Stop</button>` : ""}<button role="menuitem" data-k="gone" class="bad">Delete</button>`;
   document.body.append(box); box.style.left = Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8)) + "px"; box.style.top = Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8)) + "px";
-  const out = e => { if (!box.contains(e.target)) shut(); }, all = $$("button:not(:disabled)", box);
+  const out = e => { if (!box.contains(e.target)) shut(); }, all = $$("button", box);
   shut = () => { box.remove(); removeEventListener("pointerdown", out, true); removeEventListener("scroll", shut, true); removeEventListener("blur", shut); removeEventListener("hashchange", shut); shut = () => {}; };
   addEventListener("pointerdown", out, true); addEventListener("scroll", shut, true); addEventListener("blur", shut); addEventListener("hashchange", shut);
   box.onkeydown = e => { const i = all.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key]; if (to != null) { e.preventDefault(); all.at(to % all.length).focus(); } if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); shut(); from?.focus(); } };
-  box.onclick = tryTo(async e => { const k = e.target.closest("button")?.dataset.k; if (!k) return; shut(); if (k === "open") location.hash = matchLink(m); else await (k === "name" ? renameMatch : deleteMatch)(m); });
+  box.onclick = tryTo(async e => { const k = e.target.closest("button")?.dataset.k; if (!k) return; shut(); if (k === "open") location.hash = matchLink(m); else await { name: renameMatch, stop: stopMatch, gone: deleteMatch }[k](m); });
   all[0].focus({ preventScroll: true });
-});
+};
 addEventListener("contextmenu", e => { const a = e.target.closest?.("[data-match]"); if (!a) return; e.preventDefault(); const b = a.getBoundingClientRect(), keys = !e.clientX && !e.clientY; matchMenu(+a.dataset.match, keys ? b.left + 20 : e.clientX, keys ? b.bottom : e.clientY, a); });
 addEventListener("click", e => { const b = e.target.closest?.("[data-more]"); if (!b) return; e.preventDefault(); e.stopPropagation(); const r = b.getBoundingClientRect(); matchMenu(+b.dataset.more, r.left, r.bottom + 4, b); }, true);
 
@@ -83,23 +120,24 @@ function nav(m, on, title) {
 async function rail(current) {
   const at = location.hash.slice(2).split("/")[0], link = (h, i, t, on) => `<a href="${h}" class="${on ? "on" : ""}">${icon(i)}<span>${t}</span></a>`;
   const top = link("#/", "home", "Matches", !at) + link("#/players", "people", "Players", at === "players" || at === "p") + link("#/teams", "shirt", "Teams", at === "teams") + link("#/new", "film", "Add a video", at === "new");
-  if (!$("#rail").children.length) $("#rail").innerHTML = top;
-  const { matches } = await api("matches").catch(() => ({ matches: [] }));
-  $("#rail").innerHTML = top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}" data-match="${m.id}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}<button class="dots" data-more="${m.id}" aria-label="More for ${esc(m.name)}">${icon("dots")}</button></a>`).join("") : "");
+  const mine = rail.n = (rail.n || 0) + 1; if (!$("#rail").children.length) $("#rail").innerHTML = top;
+  const got = await api("matches", "GET", undefined, true).catch(() => null); if (mine !== rail.n) return;      // a newer one is on its way
+  const matches = known = got ? got.matches : known;
+  await put($("#rail"), top + (matches.length ? `<div class="head">Recent</div>` + matches.slice(0, 7).map(m => `<a class="mini ${m.id === current ? "on" : ""}" href="${matchLink(m)}" data-match="${m.id}"><span class="grow">${esc(m.name)}</span>${m.best ? `<b>${m.score.bibs}:${m.score.others}</b>` : copying?.id === m.id ? `<b data-copy="${m.id}">${Math.floor(copying.part * 100)}%</b>` : m.status === "planned" ? `<b>${m.kickoff.slice(11, 16)}</b>` : BUSY.includes(m.status) ? `<b>${Math.round(m.progress * 100)}%</b>` : ""}<button class="dots" data-more="${m.id}" aria-label="More for ${esc(m.name)}">${icon("dots")}</button></a>`).join("") : ""), () => mine === rail.n);
 }
-const matchLink = m => m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? "page" : "setup"}`;
+const matchLink = m => copying?.id === m.id ? `#/m/${m.id}/setup` : m.status === "planned" ? `#/teams/${m.id}` : `#/m/${m.id}/${m.status === "ready" ? "page" : "setup"}`;
 function theme(t) { document.documentElement.dataset.theme = t; try { localStorage.theme = t; } catch {} $("#theme").innerHTML = icon(t === "dark" ? "sun" : "moon"); desktop?.theme(t); }
 $("#theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 $("#railadd").innerHTML = icon("plus") + "<span>Set up a game</span>";
 
 // updates: the desktop window finds them, this shows them
 function updates() {
-  api("version").then(v => $("#ver").innerHTML = `Version ${v.version}${desktop ? ` <button class="plain small" id="check" style="min-height:0;padding:0 .3rem">Check for updates</button>` : ""}`).then(() => { if ($("#check")) $("#check").onclick = () => desktop.check(true); });
+  api("version", "GET", undefined, true).then(v => $("#ver").innerHTML = `Version ${v.version}${desktop ? ` <button class="plain small" id="check" style="min-height:0;padding:0 .3rem">Check for updates</button>` : ""}`).then(() => { if ($("#check")) $("#check").onclick = () => desktop.check(true); });
   desktop?.onZoom?.(n => toast(`Size ${n}%`));
   desktop?.onUpdate(u => {
     const box = $("#update");
     if (u.state === "downloading") box.innerHTML = `<b>Getting version ${esc(u.version)}</b><div class="pbar"><i style="width:${u.percent || 0}%"></i></div>`;
-    else if (u.state === "ready") { box.innerHTML = `<b>Version ${esc(u.version)} is ready</b><button class="main wide">Restart to update</button>`; $("button", box).onclick = () => desktop.install(); }
+    else if (u.state === "ready") { box.innerHTML = `<b>Version ${esc(u.version)} is ready</b><button class="main wide">Restart to update</button>`; $("button", box).onclick = tryTo(async () => { const { busy } = await api("busy", "GET", undefined, true); if (!busy || await ask("A match is still being worked on", "Updating restarts CageScore, so that match has to start again. You can also leave it, and the update installs by itself when you close the app.", "Update anyway", true)) desktop.install(); }); }
     else { box.innerHTML = ""; if (u.asked) toast(u.state === "none" ? "You're on the latest version." : u.state === "off" ? "Updates aren't switched on yet." : "Couldn't check for updates. Try again when you're online."); }
   });
 }
@@ -111,7 +149,7 @@ async function home() {
   const draw = tryTo(async () => {
     const d = await api("matches");
     if (location.hash.length > 2) return;
-    const last = d.matches.find(m => m.best), busy = d.matches.some(m => BUSY.includes(m.status)), next = nextGame(d.matches), rest = d.matches.filter(m => m !== next);
+    const last = d.matches.find(m => m.best), busy = d.matches.some(m => BUSY.includes(m.status)), next = nextGame(d.matches), rest = d.matches.filter(m => m !== next && m !== last); known = d.matches;
     const load = tryTo(async e => { e.currentTarget.disabled = true; await api("demo", "POST"); toast("Loading the demo match"); rail(); draw(); });
     const people = next ? await squad() : [], n = next ? Object.keys(next.slots).length : 0, over = next && Date.now() - new Date(next.kickoff) > 45e5;
     const plan = next ? `<section class="next" data-match="${next.id}"><div><h1>${esc(next.name)}</h1><p class="soft">${koText(next.kickoff)}${next.place ? `<br>${esc(next.place)}` : ""}</p><strong data-until="${next.kickoff}">${until(next.kickoff)}</strong><div class="row"><a class="btn ${over ? "main" : ""}" href="#/new/${next.id}">Add the video</a><a class="btn ${over || n ? "" : "main"}" href="#/teams/${next.id}">${n ? "Change teams or time" : "Pick the teams"}</a></div></div>${smallPitch(next, people)}</section>`
@@ -119,15 +157,16 @@ async function home() {
     const row = m => `<a class="fixture" href="${matchLink(m)}" data-match="${m.id}"><span class="small" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.best ? `${esc(m.name)}<br>` : ""}<span class="soft">${niceDate(m.played)}</span></span>${m.best ? `<b class="l">Bibs</b><span class="score">${m.score.bibs} : ${m.score.others}</span><b>Non-bibs</b><span class="row more" style="flex-wrap:nowrap"><span class="grow small soft" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.best.name)}</span>${rate(m.best.rating)}</span>`
         : `<b style="grid-column:span 2">${esc(m.name)}</b><span class="small soft" style="grid-column:span 2">${m.status === "planned" ? `<span data-until="${m.kickoff}">${until(m.kickoff)}</span>` : BUSY.includes(m.status) ? `${esc(m.message)}<span class="pbar" style="display:block;margin-top:.35rem"><i style="width:${m.progress * 100}%"></i></span>` : m.status === "ready" ? "Nothing counted yet" : m.status === "failed" ? esc(m.message) : m.status === "new" ? "Needs its video" : "Needs setting up"}</span>`}
         <button class="icon" data-del="${m.id}" aria-label="Delete ${esc(m.name)}">${icon("trash")}</button></a>`;
-    page.innerHTML = `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}" data-match="${last.id}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
+    const fresh = await put(page, `<div class="home"><div>${plan}${last ? `<a class="hero mesh" href="${matchLink(last)}" data-match="${last.id}"><div class="row between"><b>${esc(last.name)}</b><span class="soft small">${niceDate(last.played)}</span></div>
         <div class="vs"><div class="side"><span>Bibs</span>${kit(true)}</div><div class="score">${last.score.bibs}<span class="soft" style="font-weight:400"> : </span>${last.score.others}</div><div class="side">${kit(false)}<span>Non-bibs</span></div></div>
         <div class="stars">${last.top.slice(0, 4).map(p => `<span>${face(p)}${esc(p.name)} ${rate(p.rating)}</span>`).join("")}</div></a>` : ""}
       ${rest.length ? `<div class="fixtures">${rest.map(row).join("")}</div>` : ""}
       <button class="plain small" id="demo" style="margin-top:.7rem">Load the demo match</button></div>
-      <section class="panel"><div class="row between"><h2>Top rated</h2>${d.season.length ? `<a href="#/players" class="small soft">Everyone</a>` : ""}</div>${d.season.length ? `<div style="margin-top:.7rem">${d.season.slice(0, 8).map((p, i) => `<a class="leader" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="soft">${i + 1}</span>${face({ name: p.name })}<span><b style="font-weight:600">${esc(p.name)}</b><br><span class="soft small">${p.games} ${p.games === 1 ? "game" : "games"}, ${p.goals} ${p.goals === 1 ? "goal" : "goals"}</span></span>${rate(p.rating)}</a>`).join("")}</div>` : `<p class="soft small" style="margin-top:.5rem">Fills up once you've counted some moments in a match.</p>`}</section></div>`;
+      <section class="panel"><div class="row between"><h2>Top rated</h2>${d.season.length ? `<a href="#/players" class="small soft">Everyone</a>` : ""}</div>${d.season.length ? `<div style="margin-top:.7rem">${d.season.slice(0, 8).map((p, i) => `<a class="leader" href="#/p/${encodeURIComponent(p.name.toLowerCase())}"><span class="soft">${i + 1}</span>${face({ name: p.name })}<span><b style="font-weight:600">${esc(p.name)}</b><br><span class="soft small">${p.games} ${p.games === 1 ? "game" : "games"}, ${p.goals} ${p.goals === 1 ? "goal" : "goals"}</span></span>${rate(p.rating)}</a>`).join("")}</div>` : `<p class="soft small" style="margin-top:.5rem">Fills up after your first match. The demo doesn't count.</p>`}</section></div>`, () => location.hash.length < 3);
+    clearTimeout(timer); if (busy && location.hash.length < 3) timer = setTimeout(() => { rail(); draw(); }, 1500);
+    if (!fresh) return;
     $("#demo").onclick = load;
-    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); const m = d.matches.find(q => q.id === +b.dataset.del); if (m) await deleteMatch(m); }));
-    clearTimeout(timer); if (busy) timer = setTimeout(() => { rail(); draw(); }, 1500);
+    $$("[data-del]").forEach(b => b.onclick = tryTo(async e => { e.preventDefault(); e.stopPropagation(); const m = known.find(q => q.id === +b.dataset.del); if (m) await deleteMatch(m); }));
   });
   await draw();
 }
@@ -332,7 +371,6 @@ async function add(id) {
     <div><span class="soft small">Where was the camera?</span><div class="seg" style="display:flex;margin-top:.3rem">${[["corner", "In a corner"], ["end", "Behind a goal"], ["side", "On the sideline"]].map(([v, t]) => `<button type="button" class="grow ${v === last.view ? "on" : ""}" data-view="${v}">${t}</button>`).join("")}</div><input type="hidden" name="view" value="${last.view}"></div>
     <details><summary>Pitch size <span class="soft" id="size"></span></summary><div class="seg" style="display:flex;margin:.8rem 0">${Object.keys(sizes).map(k => `<button type="button" data-s="${k}" class="grow">${k}</button>`).join("")}</div>
     <div class="three"><label>Length (m)<input name="length" type="number" step="any" value="${last.length}" required></label><label>Width (m)<input name="width" type="number" step="any" value="${last.width}" required></label><label>Goal width (m)<input name="goal_width" type="number" step="any" value="${last.goal_width}" required></label></div></details></section>
-    <div id="up" hidden><div class="pbar"><i></i></div><p class="soft small" style="margin-top:.5rem">Copying the video in. Stay on this page until it's done.</p></div>
     <button class="main wide" style="min-height:46px">Add the video</button></form>`;
   const f = $("form"), file = $("[type=file]", f), drop = $(".drop", f), box = $("[name=game]", f), val = k => $(`[name=${k}]`, f);
   const show = why => {
@@ -355,19 +393,15 @@ async function add(id) {
   $$("[data-view]").forEach(b => b.onclick = () => { $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); val("view").value = b.dataset.view; });
   $$("[data-s]").forEach(b => b.onclick = () => { ["length", "width", "goal_width"].forEach((n, i) => val(n).value = sizes[b.dataset.s][i]); show($("#match").innerHTML && ""); });
   $$("details input", f).forEach(x => x.oninput = () => show());
-  show(); let xhr; leave = () => xhr?.abort();
+  show();
   f.onsubmit = tryTo(async e => {
     e.preventDefault(); const v = Object.fromEntries(new FormData(f)), btn = $("button.main", f), where = { view: v.view, length: +v.length, width: +v.width, goal_width: +v.goal_width };
+    if (copying) return toast(`Wait for ${copying.name} to finish copying first.`);
     btn.disabled = true;
     try {
       if (!game) { const { id } = await api("matches", "POST", { ...where, name: v.name, played: v.played }); game = { id, status: "new", name: v.name || "Match" }; waiting.push(game); box.add(new Option(game.name, id)); show(); }
       await api("matches/" + game.id, "PATCH", { ...where, filmed: film ? local(film) : null });
-      $("#up").hidden = false;
-      await new Promise((ok, no) => {
-        xhr = new XMLHttpRequest(); xhr.open("PUT", `/api/matches/${game.id}/video`);
-        xhr.upload.onprogress = p => $("#up i").style.width = 100 * p.loaded / p.total + "%";
-        xhr.onload = () => xhr.status < 300 ? ok() : no(new Error("The video couldn't be saved. Check you have enough disk space.")); xhr.onerror = () => no(new Error("The copy stopped. Try again.")); xhr.send(file.files[0]);
-      });
+      copyIn(game.id, game.name, file.files[0]);
       location.hash = `#/m/${game.id}/setup`;
     } finally { btn.disabled = false; }
   });
@@ -451,6 +485,9 @@ const stepper = n => `<ol class="stepper">${["Line up the pitch", "Name the play
 async function setup(id) {
   const s = await api("matches/" + id), m = s.match;
   if (m.status === "ready" && !s.has_video) { location.replace(`#/m/${id}/page`); return; }
+  if (copying?.id === id) {
+    nav(m, "setup"); page.innerHTML = `<div class="empty"><h1>Copying the video in</h1><p data-copy="${id}">${Math.floor(copying.part * 100)}%</p><div class="pbar" style="width:min(460px,70vw)"><i id="copybar" style="width:${copying.part * 100}%"></i></div><p class="soft">You can leave this page. Just keep the app running.</p></div>`; return;
+  }
   if (m.status === "planned") { location.replace("#/teams/" + id); return; }
   nav(m, "setup");
   if (["new", "failed"].includes(m.status)) {
@@ -699,6 +736,7 @@ async function review(id) {
     tab === "people" ? people() : moments();
   }
   const keys = e => {
+    if ($("#ask").open || $(".menu")) return;      // those keys are for the box on top
     if (e.key === "Escape") { closePick(); focus = []; return; }
     if (/INPUT|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
     const onButton = e.target.tagName === "BUTTON" || e.target.tagName === "A";
@@ -778,7 +816,7 @@ function matchTools(el, d) {
 }
 
 async function route() {
-  leave(); leave = () => {};
+  leave(); leave = () => {}; turn++; shut(); page.was = null;
   const p = location.hash.slice(2).split("/");
   if ($("#ask").open) $("#ask").close(); page.innerHTML = ""; page.scrollTop = 0;
   try {

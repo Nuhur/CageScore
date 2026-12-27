@@ -105,3 +105,42 @@ def test_teams_of_any_size(client):
     five = {k: v for k, v in slots.items() if int(k[1:]) < 5}
     assert client.put(f"/api/lineup?game={mid}", json={"slots": five, "shapes": {"b": "2-1-1", "n": "1-2-1"}}).status_code == 200
     assert len(client.get(f"/api/matches/{mid}").json()["players"]) == 10
+
+
+def test_a_new_match_never_gets_a_deleted_ones_files(client):
+    from app import pipeline
+    new = lambda: client.post("/api/matches", json={"name": "A", "length": 44.4, "width": 27, "goal_width": 3.7}).json()["id"]
+    a = new()
+    client.delete(f"/api/matches/{a}")
+    left = pipeline.folder(a) / "tracks.json"          # as if Windows wouldn't let go of it
+    left.write_text("{}")
+    b = new()
+    assert b != a and not (pipeline.folder(b) / "tracks.json").exists()
+    pipeline.start_worker()
+    assert not left.exists() and pipeline.folder(b).exists()
+
+
+def test_stopping_and_deleting_a_match_thats_being_worked_on(client):
+    import time
+    mid = client.post("/api/demo").json()["id"]
+    assert client.post(f"/api/matches/{mid}/stop").json() == {"stopped": True}
+    m = client.get(f"/api/matches/{mid}").json()["match"]
+    assert m["status"] in ("failed", "setup") and "stopped" in m["message"].lower()
+    other = client.post("/api/demo").json()["id"]
+    assert client.delete(f"/api/matches/{other}").status_code == 200
+    assert client.get(f"/api/matches/{other}").status_code == 404
+    third = client.post("/api/demo").json()["id"]          # the queue still works afterwards
+    for _ in range(300):
+        m = client.get(f"/api/matches/{third}").json()["match"]
+        if m["status"] not in ("converting", "analysing"):
+            break
+        time.sleep(.2)
+    assert m["status"] == "ready", m["message"]
+
+
+def test_blank_names_and_empty_videos_are_refused(client):
+    mid = client.post("/api/matches", json={"name": "A", "length": 44.4, "width": 27, "goal_width": 3.7}).json()["id"]
+    assert client.patch(f"/api/matches/{mid}", json={"name": "   "}).status_code == 400
+    assert client.patch(f"/api/matches/{mid}", json={"name": " B "}).json()["match"]["name"] == "B"
+    assert client.put(f"/api/matches/{mid}/video", content=b"").status_code == 400
+    assert client.get("/api/busy").json() == {"busy": False}

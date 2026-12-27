@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.2
+
+- Fixed the right-click menu ignoring clicks over the sidebar
+- Fixed clicks sometimes getting lost while a match is being worked on
+- A match that's being worked on can be stopped or deleted
+- The video keeps copying in while you look at other pages
+- Asks before updating if a match is still being worked on
+- Deleting a match always frees its space, and a new match can't pick up an old one's files
+- Stopping or closing the app while tracking again keeps the ratings a match already had
+- Messages show on top of open boxes, and clicking outside a box closes it
+- A slow page can't open over the one you moved on to
+
 ## 1.8.1
 
 - Right-click a match under Recent or on the home page to open, rename or delete it. The three dots next to it do the same
