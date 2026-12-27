@@ -4,7 +4,7 @@
 
 # CageScore
 
-**Player ratings and match stats for small-sided football, from one phone video.**
+**Player ratings and match stats for casual football, from one phone video.**
 
 [![Release](https://img.shields.io/github/v/release/Nuhur/CageScore?color=22d46f&label=release)](https://github.com/Nuhur/CageScore/releases/latest)
 [![Tests](https://github.com/Nuhur/CageScore/actions/workflows/tests.yml/badge.svg)](https://github.com/Nuhur/CageScore/actions/workflows/tests.yml)
@@ -17,7 +17,9 @@
 
 </div>
 
-CageScore is a Windows app that turns a recording of a casual 7-a-side game into the kind of match page professional games get. It follows the players and the ball, then works out the score, who scored, who set it up, and a rating for everyone.
+CageScore is a Windows app that turns a recording of a casual football game into the kind of match page professional games get. It follows the players and the ball, then works out the score, who scored, who set it up, and a rating for everyone.
+
+It isn't tied to one team size: there are 5, 7 and 11-a-side pitches to pick from, and any number of players can be named and tracked. The team builder goes up to 7 a side for now, and 7-a-side is what it's been tested on most.
 
 Everything runs on the PC, using the graphics card. Videos are never uploaded anywhere.
 
